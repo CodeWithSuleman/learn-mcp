@@ -61,17 +61,71 @@ describe("error paths", () => {
     expect(body.result?.content[0]?.text).toContain("list_notes");
   });
 
+  // Invalid input must come back as a tool error the model can read and fix,
+  // naming the field, not as a protocol error or a crash.
+  async function expectInputError(tool: string, args: Record<string, unknown>, expected: string) {
+    const body = await callTool(tool, args);
+    expect(body.error).toBeUndefined();
+    expect(body.result?.isError).toBe(true);
+    expect(body.result?.content[0]?.text).toContain(expected);
+  }
+
   it("rejects a badly formed id before touching KV", async () => {
-    const body = await callTool("get_note", { id: "note-1" });
-    const failed = body.error !== undefined || body.result?.isError === true;
-    expect(failed).toBe(true);
+    await expectInputError("get_note", { id: "note-1" }, 'id must look like "n_"');
   });
 
   it("rejects a title over 100 characters", async () => {
-    const body = await callTool("create_note", { title: "x".repeat(101), body: "Too long a title." });
-    const failed = body.error !== undefined || body.result?.isError === true;
-    expect(failed).toBe(true);
+    await expectInputError(
+      "create_note",
+      { title: "x".repeat(101), body: "Too long a title." },
+      "title must be 100 characters or fewer",
+    );
   });
+
+  it("rejects an empty body", async () => {
+    await expectInputError("create_note", { title: "Empty", body: "   " }, "body must not be empty");
+  });
+
+  it("rejects an unknown category", async () => {
+    await expectInputError(
+      "list_notes",
+      { category: "urgent" },
+      "category must be one of: call, meeting, follow_up, general",
+    );
+  });
+
+  it("rejects limit 0", async () => {
+    await expectInputError("list_notes", { limit: 0 }, "limit must be a whole number from 1 to 50");
+  });
+
+  it("list_notes with a bad cursor tells the model to start again without one", async () => {
+    const body = await callTool("list_notes", { cursor: "not-a-real-cursor" });
+    expect(body.error).toBeUndefined();
+    expect(body.result?.isError).toBe(true);
+    expect(body.result?.content[0]?.text).toContain("Call list_notes again without a cursor");
+  });
+
+  it("list_notes rejects a cursor reused with a different category", async () => {
+    for (const title of ["First call", "Second call"]) {
+      await callTool("create_note", { title, body: "Cursor test.", category: "call" });
+    }
+    const first = await callTool<{ nextCursor?: string }>("list_notes", { category: "call", limit: 1 });
+    const cursor = first.result?.structuredContent?.nextCursor;
+    expect(cursor).toBeDefined();
+
+    // The same cursor works for the list it came from ...
+    const next = await callTool("list_notes", { category: "call", limit: 1, cursor });
+    expect(next.result?.isError).not.toBe(true);
+
+    // ... but not for a different category.
+    const mixed = await callTool("list_notes", { category: "meeting", cursor });
+    expect(mixed.result?.isError).toBe(true);
+    expect(mixed.result?.content[0]?.text).toContain("Call list_notes again without a cursor");
+  });
+
+  // Not tested here: a KV outage ("Notes storage is temporarily unavailable").
+  // The local KV in these tests doesn't fail on demand, so faking it would
+  // mean mocking KV, which this teaching step keeps out on purpose.
 
   it("returns 404 for a path other than /mcp", async () => {
     const response = await exports.default.fetch("http://example.com/");

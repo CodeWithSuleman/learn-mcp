@@ -9,6 +9,7 @@ import {
   deleteNote,
   getNote,
   listNotes,
+  NotesStorageError,
 } from "./notes";
 
 // Shared schema pieces, so every tool describes a note the same way.
@@ -18,10 +19,12 @@ const noteId = z
   .describe('The note\'s id, for example "n_8203519999123a1b2c3d4". Get it from list_notes or create_note.');
 
 const category = z
-  .enum(CATEGORIES)
+  .enum(CATEGORIES, { error: `category must be one of: ${CATEGORIES.join(", ")}` })
   .describe(
     'The kind of note: "call" (a phone call), "meeting", "follow_up" (something to do later) or "general".',
   );
+
+const LIMIT_ERROR = "limit must be a whole number from 1 to 50";
 
 const noteSummary = z.object({
   id: z.string(),
@@ -41,6 +44,18 @@ function notFound(id: string) {
   return toolError(`No note has the id "${id}". It may have been deleted. Use list_notes to find the right id.`);
 }
 
+// Turns a storage failure into a message the model can act on. The details
+// were already logged in notes.ts, so nothing internal leaks to the model.
+function storageError(error: unknown) {
+  if (error instanceof NotesStorageError && error.kind === "bad_cursor") {
+    return toolError(
+      "That cursor is not valid, has expired, or belongs to a list with a different category. Call list_notes again without a cursor to start from the newest notes.",
+    );
+  }
+  if (!(error instanceof NotesStorageError)) console.error("Unexpected tool error", error);
+  return toolError("Notes storage is temporarily unavailable. Try again in a moment.");
+}
+
 // The factory. The handler calls it once per request, so every request gets
 // a brand-new McpServer. The notes themselves live in KV (env.NOTES), never
 // in this object, because the next request may be answered by another copy.
@@ -56,15 +71,15 @@ function createServer(): McpServer {
       inputSchema: z.object({
         category: category.optional().describe("Only list notes of this kind. Leave it out to list every note."),
         limit: z
-          .number()
-          .int()
-          .min(1)
-          .max(50)
+          .number({ error: LIMIT_ERROR })
+          .int({ error: LIMIT_ERROR })
+          .min(1, { error: LIMIT_ERROR })
+          .max(50, { error: LIMIT_ERROR })
           .default(20)
           .describe("How many notes to return, from 1 to 50. Defaults to 20."),
         cursor: z
           .string()
-          .max(1024)
+          .max(2048)
           .optional()
           .describe("The nextCursor from a previous list_notes result, to get the next page. Leave it out for the first page."),
       }),
@@ -72,7 +87,12 @@ function createServer(): McpServer {
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async ({ category, limit, cursor }) => {
-      const page = await listNotes(env.NOTES, { category, limit, cursor });
+      let page;
+      try {
+        page = await listNotes(env.NOTES, { category, limit, cursor });
+      } catch (error) {
+        return storageError(error);
+      }
       const summary =
         page.notes.length === 0
           ? "No notes found."
@@ -95,7 +115,12 @@ function createServer(): McpServer {
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async ({ id }) => {
-      const found = await getNote(env.NOTES, id);
+      let found;
+      try {
+        found = await getNote(env.NOTES, id);
+      } catch (error) {
+        return storageError(error);
+      }
       if (!found) return notFound(id);
       return {
         content: [{ type: "text", text: `Note "${found.title}":\n${JSON.stringify(found, null, 2)}` }],
@@ -130,7 +155,12 @@ function createServer(): McpServer {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
     async ({ title, body, category }) => {
-      const created = await createNote(env.NOTES, { title, body, category });
+      let created;
+      try {
+        created = await createNote(env.NOTES, { title, body, category });
+      } catch (error) {
+        return storageError(error);
+      }
       return {
         content: [{ type: "text", text: `Created note ${created.id} "${created.title}".` }],
         structuredContent: { ...created },
@@ -151,7 +181,12 @@ function createServer(): McpServer {
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
     async ({ id }) => {
-      const deleted = await deleteNote(env.NOTES, id);
+      let deleted;
+      try {
+        deleted = await deleteNote(env.NOTES, id);
+      } catch (error) {
+        return storageError(error);
+      }
       if (!deleted) return notFound(id);
       return {
         content: [{ type: "text", text: `Deleted note ${id}.` }],

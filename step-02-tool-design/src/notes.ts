@@ -24,6 +24,29 @@ export interface Note {
 // What list_notes returns for each note: everything except the body.
 export type NoteSummary = Omit<Note, "body">;
 
+// Thrown by this module when KV fails, so the tools can turn it into a
+// clear, recoverable message. The real error is logged, never shown to the model.
+export class NotesStorageError extends Error {
+  constructor(
+    readonly kind: "bad_cursor" | "unavailable",
+    cause: unknown,
+  ) {
+    super(kind === "bad_cursor" ? "invalid list cursor" : "notes storage unavailable", { cause });
+    this.name = "NotesStorageError";
+  }
+}
+
+// Runs one KV operation. Any failure is logged (it shows in Cloudflare's
+// Workers logs) and rethrown as a NotesStorageError the tools understand.
+async function withKv<T>(operation: string, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    console.error(`KV ${operation} failed`, error);
+    throw new NotesStorageError("unavailable", error);
+  }
+}
+
 export interface NotePage {
   notes: NoteSummary[];
   // Pass back to list_notes to get the next page. Absent on the last page.
@@ -63,23 +86,55 @@ export async function createNote(
   const note: Note = { id: newNoteId(now), ...input, createdAt: now.toISOString() };
   const metadata = summaryOf(note);
   // Two writes: the note itself and its category index entry.
-  await Promise.all([
-    kv.put(noteKey(note.id), JSON.stringify(note), { metadata }),
-    kv.put(categoryKey(note.category, note.id), "", { metadata }),
-  ]);
+  await withKv("put", () =>
+    Promise.all([
+      kv.put(noteKey(note.id), JSON.stringify(note), { metadata }),
+      kv.put(categoryKey(note.category, note.id), "", { metadata }),
+    ]),
+  );
   return note;
 }
 
 export async function getNote(kv: KVNamespace, id: string): Promise<Note | null> {
-  return kv.get<Note>(noteKey(id), "json");
+  return withKv("get", () => kv.get<Note>(noteKey(id), "json"));
 }
 
 // Returns true if the note existed and was deleted, false if it was not found.
 export async function deleteNote(kv: KVNamespace, id: string): Promise<boolean> {
   const note = await getNote(kv, id);
   if (!note) return false;
-  await Promise.all([kv.delete(noteKey(id)), kv.delete(categoryKey(note.category, id))]);
+  await withKv("delete", () =>
+    Promise.all([kv.delete(noteKey(id)), kv.delete(categoryKey(note.category, id))]),
+  );
   return true;
+}
+
+// list_notes hands out its own cursor, not KV's raw one. It wraps KV's cursor
+// together with the list it belongs to (all notes, or one category), encoded
+// as base64url JSON. Local KV silently returns an empty page for a made-up
+// cursor, so checking the wrapper ourselves catches a bad cursor the same way
+// everywhere: made up, cut short, or reused with a different category filter.
+interface WrappedCursor {
+  v: 1;
+  prefix: string;
+  kv: string;
+}
+
+function encodeCursor(prefix: string, kv: string): string {
+  const wrapped: WrappedCursor = { v: 1, prefix, kv };
+  return btoa(JSON.stringify(wrapped)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+}
+
+// Returns KV's cursor, or null if this cursor wasn't made by encodeCursor for this list.
+function decodeCursor(cursor: string, prefix: string): string | null {
+  try {
+    const base64 = cursor.replaceAll("-", "+").replaceAll("_", "/");
+    const parsed = JSON.parse(atob(base64)) as Partial<WrappedCursor>;
+    if (parsed.v !== 1 || parsed.prefix !== prefix || typeof parsed.kv !== "string") return null;
+    return parsed.kv;
+  } catch {
+    return null;
+  }
 }
 
 export async function listNotes(
@@ -87,8 +142,24 @@ export async function listNotes(
   options: { category?: Category; limit: number; cursor?: string },
 ): Promise<NotePage> {
   const prefix = options.category ? `category:${options.category}:` : "note:";
-  const page = await kv.list<NoteSummary>({ prefix, limit: options.limit, cursor: options.cursor });
+
+  let kvCursor: string | undefined;
+  if (options.cursor !== undefined) {
+    const decoded = decodeCursor(options.cursor, prefix);
+    if (decoded === null) throw new NotesStorageError("bad_cursor", new Error("cursor failed its check"));
+    kvCursor = decoded;
+  }
+
+  let page: KVNamespaceListResult<NoteSummary, string>;
+  try {
+    page = await kv.list<NoteSummary>({ prefix, limit: options.limit, cursor: kvCursor });
+  } catch (error) {
+    console.error("KV list failed", error);
+    // A cursor that passed our check can still have expired in KV.
+    // Without one, KV itself failed.
+    throw new NotesStorageError(kvCursor ? "bad_cursor" : "unavailable", error);
+  }
   // The summaries come from the metadata, so listing needs no extra reads.
   const notes = page.keys.flatMap((key) => (key.metadata ? [key.metadata] : []));
-  return page.list_complete ? { notes } : { notes, nextCursor: page.cursor };
+  return page.list_complete ? { notes } : { notes, nextCursor: encodeCursor(prefix, page.cursor) };
 }
