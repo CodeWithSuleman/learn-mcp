@@ -1,0 +1,3 @@
+# Step 03 needs no secrets.
+# Later steps list their local secrets here as placeholders.
+# Copy this file to .dev.vars for real values. .dev.vars is gitignored, so never commit it.
