@@ -11,6 +11,8 @@ import {
   listNotes,
   NotesStorageError,
 } from "./notes";
+import { registerNoteResources } from "./resources";
+import { registerPrompts } from "./prompts";
 
 // Shared schema pieces, so every tool describes a note the same way.
 const noteId = z
@@ -161,6 +163,8 @@ function createServer(): McpServer {
       } catch (error) {
         return storageError(error);
       }
+      // The list of note:// resources changed. See the note on handler below.
+      handler.notify.resourcesChanged();
       return {
         content: [{ type: "text", text: `Created note ${created.id} "${created.title}".` }],
         structuredContent: { ...created },
@@ -188,6 +192,7 @@ function createServer(): McpServer {
         return storageError(error);
       }
       if (!deleted) return notFound(id);
+      handler.notify.resourcesChanged();
       return {
         content: [{ type: "text", text: `Deleted note ${id}.` }],
         structuredContent: { id, deleted: true as const },
@@ -195,11 +200,23 @@ function createServer(): McpServer {
     },
   );
 
+  // Each note is also a note://{id} resource the host can attach.
+  registerNoteResources(server);
+  // One prompt the user can pick: summarize_notes.
+  registerPrompts(server);
+
   return server;
 }
 
 // Created once when the Worker starts. It holds no request data: it only
 // knows how to call the factory and speak Streamable HTTP at /mcp.
+//
+// handler.notify sends list-changed notifications to the subscriptions/listen
+// streams open on this handler. Those streams live in this Worker copy's
+// memory, so a notification only reaches clients whose stream is open on the
+// same copy that ran create_note or delete_note. That's fine here: lists are
+// never cached (ttlMs 0), so every client still sees fresh notes on its next
+// resources/list, and the notification is only a hint to ask again sooner.
 const handler = createMcpHandler(createServer, { route: "/mcp" });
 
 export default {

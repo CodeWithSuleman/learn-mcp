@@ -21,6 +21,38 @@ export interface ToolCallResponse<T = Record<string, unknown>> {
   error?: { code: number; message: string };
 }
 
+// The parts of any JSON-RPC response the tests read.
+export interface RpcResponse<T = Record<string, unknown>> {
+  jsonrpc: "2.0";
+  id: number;
+  result?: T;
+  error?: { code: number; message: string; data?: unknown };
+}
+
+// Sends any MCP request through the Worker's real fetch handler. name is the
+// Mcp-Name header, which methods such as resources/read must send (it mirrors
+// params.uri there).
+export async function rpc<T = Record<string, unknown>>(
+  method: string,
+  params: Record<string, unknown> = {},
+  name?: string,
+): Promise<RpcResponse<T>> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    Accept: "application/json, text/event-stream",
+    "MCP-Protocol-Version": "2026-07-28",
+    "Mcp-Method": method,
+  };
+  if (name !== undefined) headers["Mcp-Name"] = name;
+  const response = await exports.default.fetch("http://example.com/mcp", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: { ...params, _meta: META } }),
+  });
+  expect(response.status).toBe(200);
+  return (await response.json()) as RpcResponse<T>;
+}
+
 // Sends one tools/call request through the Worker's real fetch handler,
 // exactly as Claude or ChatGPT would send it over HTTP.
 export async function callTool<T = Record<string, unknown>>(
