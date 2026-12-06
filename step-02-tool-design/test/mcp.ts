@@ -3,7 +3,7 @@ import { expect } from "vitest";
 
 // The 2026-07-28 protocol has no initialize handshake: every request carries
 // its own protocol version, client info and capabilities in _meta.
-const META = {
+export const META = {
   "io.modelcontextprotocol/protocolVersion": "2026-07-28",
   "io.modelcontextprotocol/clientInfo": { name: "vitest", version: "0.0.1" },
   "io.modelcontextprotocol/clientCapabilities": {},

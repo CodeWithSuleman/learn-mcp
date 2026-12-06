@@ -86,12 +86,19 @@ export async function createNote(
   const note: Note = { id: newNoteId(now), ...input, createdAt: now.toISOString() };
   const metadata = summaryOf(note);
   // Two writes: the note itself and its category index entry.
-  await withKv("put", () =>
-    Promise.all([
-      kv.put(noteKey(note.id), JSON.stringify(note), { metadata }),
-      kv.put(categoryKey(note.category, note.id), "", { metadata }),
-    ]),
-  );
+  try {
+    await withKv("put", () =>
+      Promise.all([
+        kv.put(noteKey(note.id), JSON.stringify(note), { metadata }),
+        kv.put(categoryKey(note.category, note.id), "", { metadata }),
+      ]),
+    );
+  } catch (error) {
+    // If only one write landed, remove it, so a retry after "try again"
+    // doesn't leave a half-saved note or a duplicate behind.
+    await Promise.allSettled([kv.delete(noteKey(note.id)), kv.delete(categoryKey(note.category, note.id))]);
+    throw error;
+  }
   return note;
 }
 

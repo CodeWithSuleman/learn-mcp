@@ -1,13 +1,6 @@
 import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-
-// Same per-request envelope as in mcp.ts: the 2026-07-28 protocol has no
-// initialize handshake.
-const META = {
-  "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-  "io.modelcontextprotocol/clientInfo": { name: "vitest", version: "0.0.1" },
-  "io.modelcontextprotocol/clientCapabilities": {},
-};
+import { META } from "./mcp";
 
 interface ToolsListResponse {
   result?: { tools: { name: string }[] };
