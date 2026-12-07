@@ -10,16 +10,19 @@ import { CATEGORIES, type Category } from "./notes";
 // The step README asks for a "tag" argument. Our notes have a category
 // instead, so the argument is a category, from the same four values the
 // tools use. NOTES.md explains why.
+//
+// completable() wraps the enum itself and .optional() comes last: the SDK
+// looks for completion on the schema inside .optional(), so wrapping the
+// optional schema instead would quietly turn completion off.
 const categoryArg = completable(
   z
     .enum(CATEGORIES, { error: `category must be one of: ${CATEGORIES.join(", ")}` })
-    .optional()
     .describe('Only summarize notes of this kind: "call", "meeting", "follow_up" or "general". Leave it empty for all notes.'),
   // Lets a client suggest the four values while the user types.
-  (value) => CATEGORIES.filter((c) => c.startsWith(value ?? "")),
-);
+  (value) => CATEGORIES.filter((c) => c.startsWith(value)),
+).optional();
 
-export function summarizeNotesText(category?: Category): string {
+function summarizeNotesText(category?: Category): string {
   const which = category ? `my "${category}" notes` : "all my notes";
   const listCall = category ? `list_notes with category "${category}"` : "list_notes with no category";
   return [

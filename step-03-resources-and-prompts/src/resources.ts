@@ -17,13 +17,17 @@ import { NOTE_ID_PATTERN, NotesStorageError, getNote, listNotes, type Note } fro
 // the way to page through all of them.
 export const RESOURCE_LIST_LIMIT = 50;
 
-export function noteUri(id: string): string {
+function noteUri(id: string): string {
   return `note://${id}`;
 }
 
 // The note as short Markdown, so a host can show it and a model can read it.
+// Category and date are list items: as two plain lines, Markdown would join
+// them into one (the Inspector showed "Category: meeting Created: …").
 function noteAsMarkdown(note: Note): string {
-  return [`# ${note.title}`, "", `Category: ${note.category}`, `Created: ${note.createdAt}`, "", note.body].join("\n");
+  return [`# ${note.title}`, "", `- Category: ${note.category}`, `- Created: ${note.createdAt}`, "", note.body].join(
+    "\n",
+  );
 }
 
 // A KV failure becomes a JSON-RPC internal error. The details were already

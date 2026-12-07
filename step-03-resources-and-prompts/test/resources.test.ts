@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { RESOURCE_LIST_LIMIT } from "../src/resources";
 import { callTool, rpc } from "./mcp";
 
 interface Note {
@@ -62,6 +63,17 @@ describe("note resources", () => {
     await callTool("delete_note", { id });
     const listed = await rpc<{ resources: ResourceEntry[] }>("resources/list");
     expect(listed.result?.resources.map((r) => r.uri)).not.toContain(`note://${id}`);
+  });
+
+  it(`lists at most ${RESOURCE_LIST_LIMIT} notes, newest first`, async () => {
+    const ids = await Promise.all(
+      Array.from({ length: RESOURCE_LIST_LIMIT + 1 }, (_, i) => createNote(`Bulk note ${i + 1}`, "Filler.")),
+    );
+    const newest = await createNote("Newest note", "Made last.");
+    const listed = await rpc<{ resources: ResourceEntry[] }>("resources/list");
+    expect(listed.result?.resources).toHaveLength(RESOURCE_LIST_LIMIT);
+    expect(listed.result?.resources[0]?.uri).toBe(`note://${newest}`);
+    expect(ids.every((id) => id.length > 0)).toBe(true);
   });
 
   // The 2026-07-28 spec: a missing resource is -32602, never empty contents.
