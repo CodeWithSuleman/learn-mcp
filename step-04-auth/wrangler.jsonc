@@ -9,6 +9,18 @@
 	"observability": {
 		"enabled": true
 	},
+	// Not a secret: the Worker's public origin. Better Auth builds its issuer
+	// (/api/auth) and the MCP resource (/mcp) from it. .dev.vars sets it to
+	// http://localhost:8787 for `npm run dev`.
+	"vars": {
+		"BETTER_AUTH_URL": "https://learn-mcp-step-04.codewithsuleman.workers.dev"
+	},
+	// Secrets the Worker needs. Locally they come from .dev.vars, in production
+	// from `npx wrangler secret put BETTER_AUTH_SECRET`. Listing them here also
+	// gives them a type in worker-configuration.d.ts.
+	"secrets": {
+		"required": ["BETTER_AUTH_SECRET"]
+	},
 	"kv_namespaces": [
 		{
 			// Step 04's own namespace, learn-mcp-step-04-notes. Never reuse step 02's or step 03's id.

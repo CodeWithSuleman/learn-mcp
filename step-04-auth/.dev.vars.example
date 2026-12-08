@@ -1,3 +1,9 @@
-# Step 04 needs no secrets yet.
-# Later steps list their local secrets here as placeholders.
 # Copy this file to .dev.vars for real values. .dev.vars is gitignored, so never commit it.
+
+# Signs cookies and OAuth requests, and encrypts the JWT signing key.
+# Make one with: npx auth secret   (or: openssl rand -base64 32)
+# Use a different value in production: npx wrangler secret put BETTER_AUTH_SECRET
+BETTER_AUTH_SECRET=replace-with-a-long-random-value
+
+# For `npm run dev` only. Production uses the value in wrangler.jsonc.
+BETTER_AUTH_URL=http://localhost:8787

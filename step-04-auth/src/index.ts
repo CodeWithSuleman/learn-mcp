@@ -13,6 +13,8 @@ import {
 } from "./notes";
 import { registerNoteResources } from "./resources";
 import { registerPrompts } from "./prompts";
+import { auth } from "./auth";
+import { servePage } from "./pages";
 
 // Shared schema pieces, so every tool describes a note the same way.
 const noteId = z
@@ -220,8 +222,27 @@ function createServer(): McpServer {
 const handler = createMcpHandler(createServer, { route: "/mcp" });
 
 export default {
-  fetch(request, env, ctx) {
-    // Any path other than /mcp gets a 404 from the handler.
+  async fetch(request, env, ctx) {
+    const { pathname } = new URL(request.url);
+
+    // Better Auth: sign-in, OAuth (/api/auth/oauth2/authorize, /token,
+    // /register), the JWT keys (/api/auth/jwks), and the discovery documents
+    // MCP clients look for at the root:
+    // - /.well-known/oauth-protected-resource (and .../mcp): names this
+    //   server's resource and its authorization server (RFC 9728).
+    // - /.well-known/oauth-authorization-server/api/auth and
+    //   /.well-known/openid-configuration/api/auth: the authorization
+    //   server's endpoints and what it supports (RFC 8414).
+    if (pathname.startsWith("/api/auth/") || pathname.startsWith("/.well-known/")) {
+      return auth.handler(request);
+    }
+
+    // The sign-in, company and consent pages the OAuth flow sends people to.
+    const page = servePage(request);
+    if (page) return page;
+
+    // /mcp is still open in this commit. The next prompt wraps it with
+    // requireMcpAuth so it needs a valid token. Any other path gets a 404.
     return handler(request, env, ctx);
   },
 } satisfies ExportedHandler<Env>;
