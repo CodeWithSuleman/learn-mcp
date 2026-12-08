@@ -13,7 +13,9 @@ import {
 } from "./notes";
 import { registerNoteResources } from "./resources";
 import { registerPrompts } from "./prompts";
-import { auth } from "./auth";
+import { requireMcpAuth } from "@better-auth/mcp";
+import { auth, MCP_RESOURCE } from "./auth";
+import { currentRole, type Identity } from "./identity";
 import { servePage } from "./pages";
 
 // Shared schema pieces, so every tool describes a note the same way.
@@ -221,6 +223,65 @@ function createServer(): McpServer {
 // resources/list, and the notification is only a hint to ask again sooner.
 const handler = createMcpHandler(createServer, { route: "/mcp" });
 
+// Where the 401 points clients to find our authorization server.
+const RESOURCE_METADATA_URL = `${new URL(MCP_RESOURCE).origin}/.well-known/oauth-protected-resource/mcp`;
+
+// The protected MCP endpoint.
+//
+// requireMcpAuth reads the Authorization: Bearer token and checks its
+// signature against our JWT keys, its issuer, its expiry and its audience,
+// which must be exactly MCP_RESOURCE (a token made for any other server is
+// refused). With no token, or a bad one, it answers 401 with
+//   WWW-Authenticate: Bearer resource_metadata=".../.well-known/oauth-protected-resource/mcp"
+// which is how Claude and ChatGPT find our authorization server and start
+// the sign-in.
+//
+// After that we build the caller's identity: user and company from the
+// verified token, role from D1 right now. Tools read it with identityOf(ctx).
+const protectedMcp = requireMcpAuth(
+  auth,
+  async (request, claims) => {
+    const userId = claims.sub;
+    const orgId = claims.org_id;
+    const clientId = claims.azp;
+    if (typeof userId !== "string" || typeof orgId !== "string" || typeof clientId !== "string") {
+      // Every token we issue has these. One without them was not made by this
+      // server's sign-in, so the client must sign in again.
+      return jsonRpcError(401, "The access token does not name a user and a company. Sign in again.", {
+        "WWW-Authenticate": `Bearer error="invalid_token", resource_metadata="${RESOURCE_METADATA_URL}"`,
+      });
+    }
+
+    const role = await currentRole(userId, orgId);
+    if (!role) {
+      return jsonRpcError(403, "You are no longer a member of the company you connected with. Ask an admin to add you back, or reconnect and choose another company.");
+    }
+
+    const identity: Identity = { userId, orgId, role, clientId };
+    const scope = typeof claims.scope === "string" ? claims.scope : "";
+    const token = request.headers.get("Authorization")?.replace(/^\S+\s+/, "") ?? "";
+    return handler.fetch(request, {
+      authInfo: {
+        token,
+        clientId,
+        scopes: scope.split(" ").filter(Boolean),
+        ...(typeof claims.exp === "number" && { expiresAt: claims.exp }),
+        resource: new URL(MCP_RESOURCE),
+        resourceMetadataUrl: RESOURCE_METADATA_URL,
+        extra: { identity },
+      },
+    });
+  },
+  { resource: MCP_RESOURCE },
+);
+
+function jsonRpcError(status: number, message: string, headers: Record<string, string> = {}): Response {
+  return Response.json(
+    { jsonrpc: "2.0", error: { code: -32000, message }, id: null },
+    { status, headers },
+  );
+}
+
 export default {
   async fetch(request, env, ctx) {
     const { pathname } = new URL(request.url);
@@ -241,8 +302,8 @@ export default {
     const page = servePage(request);
     if (page) return page;
 
-    // /mcp is still open in this commit. The next prompt wraps it with
-    // requireMcpAuth so it needs a valid token. Any other path gets a 404.
+    // /mcp needs a valid access token. Any other path gets a 404.
+    if (pathname === "/mcp") return protectedMcp(request);
     return handler(request, env, ctx);
   },
 } satisfies ExportedHandler<Env>;

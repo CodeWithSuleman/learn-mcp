@@ -1,5 +1,6 @@
 import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
+import { defaultUser } from "./auth";
 import { META } from "./mcp";
 
 interface ToolsListResponse {
@@ -18,6 +19,7 @@ describe("tools/list", () => {
         Accept: "application/json, text/event-stream",
         "MCP-Protocol-Version": "2026-07-28",
         "Mcp-Method": "tools/list",
+        Authorization: `Bearer ${(await defaultUser()).accessToken}`,
       },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta: META } }),
     });

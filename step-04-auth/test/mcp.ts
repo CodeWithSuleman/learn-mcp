@@ -1,5 +1,6 @@
 import { exports } from "cloudflare:workers";
 import { expect } from "vitest";
+import { defaultUser } from "./auth";
 
 // The 2026-07-28 protocol has no initialize handshake: every request carries
 // its own protocol version, client info and capabilities in _meta.
@@ -44,6 +45,7 @@ export async function rpc<T = Record<string, unknown>>(
     "Mcp-Method": method,
   };
   if (name !== undefined) headers["Mcp-Name"] = name;
+  headers.Authorization = `Bearer ${(await defaultUser()).accessToken}`;
   const response = await exports.default.fetch("http://example.com/mcp", {
     method: "POST",
     headers,
@@ -68,6 +70,7 @@ export async function callTool<T = Record<string, unknown>>(
       "MCP-Protocol-Version": "2026-07-28",
       "Mcp-Method": "tools/call",
       "Mcp-Name": name,
+      Authorization: `Bearer ${(await defaultUser()).accessToken}`,
     },
     body: JSON.stringify({
       jsonrpc: "2.0",

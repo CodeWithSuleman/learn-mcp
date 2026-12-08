@@ -15,7 +15,12 @@ export default defineConfig(async () => {
       cloudflareTest({
         wrangler: { configPath: "./wrangler.jsonc" },
         miniflare: {
-          bindings: { TEST_MIGRATIONS: migrations },
+          bindings: {
+            TEST_MIGRATIONS: migrations,
+            // Tests always use the deployed origin, even when your .dev.vars
+            // sets http://localhost:8787 for `npm run dev`.
+            BETTER_AUTH_URL: "https://learn-mcp-step-04.codewithsuleman.workers.dev",
+          },
         },
       }),
     ],
