@@ -1,0 +1,19 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "learn-mcp-step-04",
+	"main": "src/index.ts",
+	// 2026-12-06 is the newest date the installed workerd supports (step 04 was
+	// created 2026-12-08). No nodejs_compat flag is needed,
+	// because Node.js compatibility is on by default from 2026-08-04.
+	"compatibility_date": "2026-12-06",
+	"observability": {
+		"enabled": true
+	},
+	"kv_namespaces": [
+		{
+			// Step 04's own namespace, learn-mcp-step-04-notes. Never reuse step 02's or step 03's id.
+			"binding": "NOTES",
+			"id": "ea6abeb843fc4d1f9379cfde53755b41"
+		}
+	]
+}
