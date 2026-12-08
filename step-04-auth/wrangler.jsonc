@@ -15,5 +15,15 @@
 			"binding": "NOTES",
 			"id": "ea6abeb843fc4d1f9379cfde53755b41"
 		}
+	],
+	"d1_databases": [
+		{
+			// Step 04's own auth database, learn-mcp-step-04-auth: users, sessions,
+			// OAuth clients and companies. Later steps get their own.
+			"binding": "DB",
+			"database_name": "learn-mcp-step-04-auth",
+			"database_id": "0cd37837-c164-4e4a-a3e9-1a063d227b1c",
+			"migrations_dir": "migrations"
+		}
 	]
 }
