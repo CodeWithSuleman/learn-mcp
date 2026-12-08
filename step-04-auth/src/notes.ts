@@ -2,10 +2,16 @@
 // same KV namespace, so a note saved by one copy is found by the next call,
 // whichever copy answers it. Nothing is kept in the Worker's memory.
 //
-// Keys:
-//   note:<id>             the full note as JSON, with a short summary as metadata
-//   category:<cat>:<id>   an empty value with the same summary as metadata, so
-//                         list_notes can filter by category with one KV list call
+// Every key starts with the owner, the company and the user, so one user's
+// notes never share a prefix with anyone else's:
+//   org:<orgId>:user:<userId>:note:<id>             the full note as JSON, with a
+//                                                   short summary as metadata
+//   org:<orgId>:user:<userId>:category:<cat>:<id>   an empty value with the same
+//                                                   summary as metadata, so list_notes
+//                                                   can filter by category with one
+//                                                   KV list call
+// The owner always comes from identityOf(ctx), that is from the verified
+// token, never from a tool argument.
 //
 // KV lists keys in sorted order. The id starts with a "countdown" timestamp
 // (smaller for newer notes), so a list returns the newest notes first.
@@ -66,12 +72,29 @@ function newNoteId(now: Date): string {
   return `n_${countdown}${random}`;
 }
 
-function noteKey(id: string): string {
-  return `note:${id}`;
+// Whose notes these are: the company and the user from the verified token.
+export interface NoteOwner {
+  orgId: string;
+  userId: string;
 }
 
-function categoryKey(category: Category, id: string): string {
-  return `category:${category}:${id}`;
+// The ids come from Better Auth and never contain ":", but we check anyway:
+// a ":" in an id could make one owner's prefix look like part of another's.
+const SAFE_ID = /^[A-Za-z0-9_-]+$/;
+
+function ownerPrefix(owner: NoteOwner): string {
+  if (!SAFE_ID.test(owner.orgId) || !SAFE_ID.test(owner.userId)) {
+    throw new Error("Invalid company or user id for a notes key");
+  }
+  return `org:${owner.orgId}:user:${owner.userId}:`;
+}
+
+function noteKey(owner: NoteOwner, id: string): string {
+  return `${ownerPrefix(owner)}note:${id}`;
+}
+
+function categoryKey(owner: NoteOwner, category: Category, id: string): string {
+  return `${ownerPrefix(owner)}category:${category}:${id}`;
 }
 
 function summaryOf(note: Note): NoteSummary {
@@ -80,6 +103,7 @@ function summaryOf(note: Note): NoteSummary {
 
 export async function createNote(
   kv: KVNamespace,
+  owner: NoteOwner,
   input: { title: string; body: string; category: Category },
 ): Promise<Note> {
   const now = new Date();
@@ -89,29 +113,31 @@ export async function createNote(
   try {
     await withKv("put", () =>
       Promise.all([
-        kv.put(noteKey(note.id), JSON.stringify(note), { metadata }),
-        kv.put(categoryKey(note.category, note.id), "", { metadata }),
+        kv.put(noteKey(owner, note.id), JSON.stringify(note), { metadata }),
+        kv.put(categoryKey(owner, note.category, note.id), "", { metadata }),
       ]),
     );
   } catch (error) {
     // If only one write landed, remove it, so a retry after "try again"
     // doesn't leave a half-saved note or a duplicate behind.
-    await Promise.allSettled([kv.delete(noteKey(note.id)), kv.delete(categoryKey(note.category, note.id))]);
+    await Promise.allSettled([kv.delete(noteKey(owner, note.id)), kv.delete(categoryKey(owner, note.category, note.id))]);
     throw error;
   }
   return note;
 }
 
-export async function getNote(kv: KVNamespace, id: string): Promise<Note | null> {
-  return withKv("get", () => kv.get<Note>(noteKey(id), "json"));
+// Only ever looks under the owner's own prefix, so another user's note id
+// finds nothing: it is "not found", exactly like an id that never existed.
+export async function getNote(kv: KVNamespace, owner: NoteOwner, id: string): Promise<Note | null> {
+  return withKv("get", () => kv.get<Note>(noteKey(owner, id), "json"));
 }
 
 // Returns true if the note existed and was deleted, false if it was not found.
-export async function deleteNote(kv: KVNamespace, id: string): Promise<boolean> {
-  const note = await getNote(kv, id);
+export async function deleteNote(kv: KVNamespace, owner: NoteOwner, id: string): Promise<boolean> {
+  const note = await getNote(kv, owner, id);
   if (!note) return false;
   await withKv("delete", () =>
-    Promise.all([kv.delete(noteKey(id)), kv.delete(categoryKey(note.category, id))]),
+    Promise.all([kv.delete(noteKey(owner, id)), kv.delete(categoryKey(owner, note.category, id))]),
   );
   return true;
 }
@@ -144,11 +170,14 @@ function decodeCursor(cursor: string, prefix: string): string | null {
   }
 }
 
+// Lists only keys under the owner's prefix. The prefix is also sealed into
+// the cursor, so a cursor made for one user is refused for any other.
 export async function listNotes(
   kv: KVNamespace,
+  owner: NoteOwner,
   options: { category?: Category; limit: number; cursor?: string },
 ): Promise<NotePage> {
-  const prefix = options.category ? `category:${options.category}:` : "note:";
+  const prefix = ownerPrefix(owner) + (options.category ? `category:${options.category}:` : "note:");
 
   let kvCursor: string | undefined;
   if (options.cursor !== undefined) {

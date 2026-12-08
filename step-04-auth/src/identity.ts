@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import type { AuthInfo } from "@modelcontextprotocol/server";
+import type { NoteOwner } from "./notes";
 
 // Who is calling, for one /mcp request.
 // - userId and orgId come only from the verified access token: the user who
@@ -32,4 +33,11 @@ export function identityOf(ctx: { http?: { authInfo?: AuthInfo } }): Identity {
   const identity = ctx.http?.authInfo?.extra?.identity as Identity | undefined;
   if (!identity) throw new Error("No signed-in user on this request");
   return identity;
+}
+
+// The owner of the notes a request may see and change: the caller's company
+// and user, and nothing else.
+export function noteOwnerOf(ctx: { http?: { authInfo?: AuthInfo } }): NoteOwner {
+  const { orgId, userId } = identityOf(ctx);
+  return { orgId, userId };
 }

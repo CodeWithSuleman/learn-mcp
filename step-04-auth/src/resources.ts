@@ -7,6 +7,7 @@ import {
   ResourceTemplate,
 } from "@modelcontextprotocol/server";
 import { NOTE_ID_PATTERN, NotesStorageError, getNote, listNotes, type Note } from "./notes";
+import { noteOwnerOf } from "./identity";
 
 // Resources are read, not called: the host (or the user, through the host's
 // attach menu) decides which notes to put in the conversation. Tools stay the
@@ -45,15 +46,19 @@ export function registerNoteResources(server: McpServer): void {
     new ResourceTemplate("note://{id}", {
       // resources/list: one entry per note, built from the KV metadata only,
       // so listing never reads a note's full text.
-      list: async () => {
+      // Only the caller's own notes: the owner comes from identityOf(ctx).
+      list: async (ctx) => {
         let page;
         try {
-          page = await listNotes(env.NOTES, { limit: RESOURCE_LIST_LIMIT });
+          page = await listNotes(env.NOTES, noteOwnerOf(ctx), { limit: RESOURCE_LIST_LIMIT });
         } catch (error) {
           if (!(error instanceof NotesStorageError)) console.error("Unexpected resources/list error", error);
           throw storageFailure();
         }
         return {
+          // Depends on who is asking, so no shared cache may keep it.
+          cacheScope: "private" as const,
+          ttlMs: 0,
           resources: page.notes.map((note) => ({
             uri: noteUri(note.id),
             name: note.id,
@@ -72,7 +77,9 @@ export function registerNoteResources(server: McpServer): void {
       mimeType: "text/markdown",
     },
     // resources/read for note://{id}.
-    async (uri, variables) => {
+    // Another user's note id (in this company or any other) is looked up
+    // under the caller's own prefix, finds nothing and is "not found".
+    async (uri, variables, ctx) => {
       const id = variables.id;
       // A malformed id can never match a note, so it is a miss like any other.
       // ResourceNotFoundError goes out as -32602, as the 2026-07-28 spec asks,
@@ -81,7 +88,7 @@ export function registerNoteResources(server: McpServer): void {
 
       let note;
       try {
-        note = await getNote(env.NOTES, id);
+        note = await getNote(env.NOTES, noteOwnerOf(ctx), id);
       } catch (error) {
         if (!(error instanceof NotesStorageError)) console.error("Unexpected resources/read error", error);
         throw storageFailure();
@@ -89,6 +96,8 @@ export function registerNoteResources(server: McpServer): void {
       if (!note) throw new ResourceNotFoundError(uri.href);
 
       return {
+        cacheScope: "private" as const,
+        ttlMs: 0,
         contents: [{ uri: uri.href, mimeType: "text/markdown", text: noteAsMarkdown(note) }],
       };
     },

@@ -1,6 +1,7 @@
 import { McpServer, completable } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { CATEGORIES, type Category } from "./notes";
+import { identityOf } from "./identity";
 
 // Prompts are picked by the user (often as a slash command), not by the
 // model. The handler only builds messages: it reads no notes and changes
@@ -53,9 +54,16 @@ export function registerPrompts(server: McpServer): void {
         "Summarizes your saved notes, optionally only one category, and lists the open follow-ups. The model fetches the notes itself with the notes tools.",
       argsSchema: z.object({ category: categoryArg }),
     },
-    ({ category }) => ({
-      description: category ? `Summarize the "${category}" notes` : "Summarize all notes",
-      messages: [{ role: "user" as const, content: { type: "text" as const, text: summarizeNotesText(category) } }],
-    }),
+    ({ category }, ctx) => {
+      // The prompt reads no notes itself: it tells the model to use list_notes
+      // and get_note, which only ever see the caller's own notes. Checking the
+      // identity here makes sure the prompt is only served to a signed-in user,
+      // and it never takes a company or user as an argument.
+      identityOf(ctx);
+      return {
+        description: category ? `Summarize your "${category}" notes` : "Summarize all your notes",
+        messages: [{ role: "user" as const, content: { type: "text" as const, text: summarizeNotesText(category) } }],
+      };
+    },
   );
 }

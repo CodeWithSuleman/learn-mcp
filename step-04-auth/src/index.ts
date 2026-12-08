@@ -15,7 +15,7 @@ import { registerNoteResources } from "./resources";
 import { registerPrompts } from "./prompts";
 import { requireMcpAuth } from "@better-auth/mcp";
 import { auth, MCP_RESOURCE } from "./auth";
-import { currentRole, type Identity } from "./identity";
+import { currentRole, identityOf, noteOwnerOf, type Identity } from "./identity";
 import { servePage } from "./pages";
 
 // Shared schema pieces, so every tool describes a note the same way.
@@ -40,6 +40,22 @@ const noteSummary = z.object({
 });
 
 const note = noteSummary.extend({ body: z.string() });
+
+const companyMember = z.object({ name: z.string(), email: z.string(), role: z.enum(["admin", "member"]) });
+
+// Everyone in one company, admins first, then by name. Reads D1's member and
+// user tables (Better Auth's) directly.
+async function listCompanyMembers(orgId: string): Promise<z.infer<typeof companyMember>[]> {
+  const { results } = await env.DB.prepare(
+    `SELECT u.name AS name, u.email AS email, m.role AS role
+       FROM member m JOIN "user" u ON u.id = m.userId
+      WHERE m.organizationId = ?
+      ORDER BY CASE m.role WHEN 'admin' THEN 0 ELSE 1 END, u.name`,
+  )
+    .bind(orgId)
+    .all<z.infer<typeof companyMember>>();
+  return results;
+}
 
 // A recoverable error: the model reads the text and can try something else.
 function toolError(text: string) {
@@ -92,10 +108,10 @@ function createServer(): McpServer {
       outputSchema: z.object({ notes: z.array(noteSummary), nextCursor: z.string().optional() }),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
-    async ({ category, limit, cursor }) => {
+    async ({ category, limit, cursor }, ctx) => {
       let page;
       try {
-        page = await listNotes(env.NOTES, { category, limit, cursor });
+        page = await listNotes(env.NOTES, noteOwnerOf(ctx), { category, limit, cursor });
       } catch (error) {
         return storageError(error);
       }
@@ -120,10 +136,10 @@ function createServer(): McpServer {
       outputSchema: note,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
-    async ({ id }) => {
+    async ({ id }, ctx) => {
       let found;
       try {
-        found = await getNote(env.NOTES, id);
+        found = await getNote(env.NOTES, noteOwnerOf(ctx), id);
       } catch (error) {
         return storageError(error);
       }
@@ -160,10 +176,10 @@ function createServer(): McpServer {
       // Not idempotent: calling it twice saves two notes.
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
-    async ({ title, body, category }) => {
+    async ({ title, body, category }, ctx) => {
       let created;
       try {
-        created = await createNote(env.NOTES, { title, body, category });
+        created = await createNote(env.NOTES, noteOwnerOf(ctx), { title, body, category });
       } catch (error) {
         return storageError(error);
       }
@@ -188,10 +204,10 @@ function createServer(): McpServer {
       // same note again leaves the same end state (it is gone).
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
-    async ({ id }) => {
+    async ({ id }, ctx) => {
       let deleted;
       try {
-        deleted = await deleteNote(env.NOTES, id);
+        deleted = await deleteNote(env.NOTES, noteOwnerOf(ctx), id);
       } catch (error) {
         return storageError(error);
       }
@@ -200,6 +216,39 @@ function createServer(): McpServer {
       return {
         content: [{ type: "text", text: `Deleted note ${id}.` }],
         structuredContent: { id, deleted: true as const },
+      };
+    },
+  );
+
+  server.registerTool(
+    "list_company_members",
+    {
+      title: "List company members",
+      description:
+        "Lists the people in the user's current company with their name, email and role (admin or member). Only company admins may use it; for anyone else it returns a 403 error. Use it when an admin asks who is in their company.",
+      inputSchema: z.object({}),
+      outputSchema: z.object({ members: z.array(companyMember) }),
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async (_args, ctx) => {
+      // The company and the role both come from identityOf(ctx): the company
+      // from the verified token, the role from D1 on this very request.
+      const { orgId, role } = identityOf(ctx);
+      if (role !== "admin") {
+        return toolError(
+          "403 Forbidden: list_company_members is only for company admins, and your role in this company is member. Ask an admin of your company if you need the member list.",
+        );
+      }
+      let members;
+      try {
+        members = await listCompanyMembers(orgId);
+      } catch (error) {
+        console.error("D1 member list failed", error);
+        return toolError("The member list is temporarily unavailable. Try again in a moment.");
+      }
+      return {
+        content: [{ type: "text", text: `${members.length} member(s):\n${JSON.stringify(members, null, 2)}` }],
+        structuredContent: { members },
       };
     },
   );

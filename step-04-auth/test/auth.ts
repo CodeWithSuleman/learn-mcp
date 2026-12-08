@@ -39,22 +39,40 @@ export interface Connection {
   refreshToken?: string;
 }
 
-// Runs the whole sign-in a connector runs, exactly as Claude would over HTTP:
-// sign up, register a client with DCR, authorize with PKCE, consent, and
-// swap the code for tokens. Returns the new user's ids and access token.
-export async function signUpAndConnect(email: string, resource = MCP_URL): Promise<Connection> {
-  const signUp = await fetchWorker("/api/auth/sign-up/email", {
+// Signs up a new user with email and password. Their first sign-up also
+// creates their personal company, with them as admin.
+export async function signUp(email: string): Promise<{ userId: string; orgId: string; cookie: string }> {
+  const response = await fetchWorker("/api/auth/sign-up/email", {
     method: "POST",
     headers: { "Content-Type": "application/json", Origin: ORIGIN },
     body: JSON.stringify({ name: email.split("@")[0], email, password: "correct horse battery" }),
   });
-  expect(signUp.status).toBe(200);
-  const cookie = signUp.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
-  const { user } = (await signUp.json()) as { user: { id: string } };
+  expect(response.status).toBe(200);
+  const cookie = response.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
+  const { user } = (await response.json()) as { user: { id: string } };
   const member = await env.DB.prepare("SELECT organizationId FROM member WHERE userId = ?")
     .bind(user.id)
     .first<{ organizationId: string }>();
+  return { userId: user.id, orgId: member!.organizationId, cookie };
+}
 
+// Adds an existing user to another company with a role, as an admin's
+// invitation will later. Written straight to D1 to keep the tests short.
+export async function addMember(userId: string, orgId: string, role: "admin" | "member") {
+  await env.DB.prepare("INSERT INTO member (id, organizationId, userId, role, createdAt) VALUES (?, ?, ?, ?, ?)")
+    .bind(crypto.randomUUID(), orgId, userId, role, new Date().toISOString())
+    .run();
+}
+
+// Runs the whole connection a connector runs, exactly as Claude would over
+// HTTP: register a client with DCR, authorize with PKCE, pick the company if
+// the user is in more than one, consent, and swap the code for tokens.
+export async function connect(
+  user: { userId: string; cookie: string },
+  options: { orgId?: string; resource?: string } = {},
+): Promise<Connection> {
+  const { cookie } = user;
+  const resource = options.resource ?? MCP_URL;
   const register = await fetchWorker("/api/auth/oauth2/register", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -75,15 +93,34 @@ export async function signUpAndConnect(email: string, resource = MCP_URL): Promi
     code_challenge_method: "S256",
     resource,
   });
-  const toConsent = await fetchWorker(`/api/auth/oauth2/authorize?${query}`, { headers: { Cookie: cookie } });
-  expect(toConsent.status).toBe(302);
-  const consentUrl = new URL(toConsent.headers.get("Location")!, ORIGIN);
-  expect(consentUrl.pathname).toBe("/consent");
+  const authorize = await fetchWorker(`/api/auth/oauth2/authorize?${query}`, { headers: { Cookie: cookie } });
+  expect(authorize.status).toBe(302);
+  let next = new URL(authorize.headers.get("Location")!, ORIGIN);
+
+  // A user in more than one company is sent to /select-company first. Do
+  // what that page does: set the chosen company active, then continue.
+  if (next.pathname === "/select-company") {
+    expect(options.orgId).toBeTruthy();
+    const setActive = await fetchWorker("/api/auth/organization/set-active", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie, Origin: ORIGIN },
+      body: JSON.stringify({ organizationId: options.orgId }),
+    });
+    expect(setActive.status).toBe(200);
+    const proceed = await fetchWorker("/api/auth/oauth2/continue", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie, Origin: ORIGIN },
+      body: JSON.stringify({ postLogin: true, oauth_query: signedQuery(next) }),
+    });
+    expect(proceed.status).toBe(200);
+    next = new URL(((await proceed.json()) as { url: string }).url, ORIGIN);
+  }
+  expect(next.pathname).toBe("/consent");
 
   const consent = await fetchWorker("/api/auth/oauth2/consent", {
     method: "POST",
     headers: { "Content-Type": "application/json", Cookie: cookie, Origin: ORIGIN },
-    body: JSON.stringify({ accept: true, oauth_query: signedQuery(consentUrl) }),
+    body: JSON.stringify({ accept: true, oauth_query: signedQuery(next) }),
   });
   expect(consent.status).toBe(200);
   const { url } = (await consent.json()) as { url: string };
@@ -103,7 +140,13 @@ export async function signUpAndConnect(email: string, resource = MCP_URL): Promi
   });
   expect(token.status).toBe(200);
   const tokens = (await token.json()) as { access_token: string; refresh_token?: string };
-  return { userId: user.id, orgId: member!.organizationId, accessToken: tokens.access_token, refreshToken: tokens.refresh_token };
+  const orgId = decodeJwt(tokens.access_token).org_id as string;
+  return { userId: user.userId, orgId, accessToken: tokens.access_token, refreshToken: tokens.refresh_token };
+}
+
+// A new user connected to their own personal company.
+export async function signUpAndConnect(email: string, resource = MCP_URL): Promise<Connection> {
+  return connect(await signUp(email), { resource });
 }
 
 // One signed-in user per test file (each file has its own D1 and KV), made on

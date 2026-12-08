@@ -37,6 +37,7 @@ export async function rpc<T = Record<string, unknown>>(
   method: string,
   params: Record<string, unknown> = {},
   name?: string,
+  accessToken?: string,
 ): Promise<RpcResponse<T>> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -45,7 +46,8 @@ export async function rpc<T = Record<string, unknown>>(
     "Mcp-Method": method,
   };
   if (name !== undefined) headers["Mcp-Name"] = name;
-  headers.Authorization = `Bearer ${(await defaultUser()).accessToken}`;
+  // The file's default signed-in user, unless a test passes another user's token.
+  headers.Authorization = `Bearer ${accessToken ?? (await defaultUser()).accessToken}`;
   const response = await exports.default.fetch("http://example.com/mcp", {
     method: "POST",
     headers,
@@ -61,6 +63,7 @@ export async function callTool<T = Record<string, unknown>>(
   name: string,
   args: Record<string, unknown>,
   id = 1,
+  accessToken?: string,
 ): Promise<ToolCallResponse<T>> {
   const response = await exports.default.fetch("http://example.com/mcp", {
     method: "POST",
@@ -70,7 +73,7 @@ export async function callTool<T = Record<string, unknown>>(
       "MCP-Protocol-Version": "2026-07-28",
       "Mcp-Method": "tools/call",
       "Mcp-Name": name,
-      Authorization: `Bearer ${(await defaultUser()).accessToken}`,
+      Authorization: `Bearer ${accessToken ?? (await defaultUser()).accessToken}`,
     },
     body: JSON.stringify({
       jsonrpc: "2.0",
