@@ -9,6 +9,17 @@
 	"observability": {
 		"enabled": true
 	},
+	// Fixes "ZodLazy is not a constructor" at startup. A Better Auth file is
+	// loaded with a dynamic import(), so esbuild wraps Zod to start only on
+	// demand. The MCP SDK imports "zod/v4" at the top level, and esbuild skips
+	// the call that would start Zod first (Zod marks its files side-effect free),
+	// so the SDK used Zod's classes before they existed. With this alias the SDK
+	// loads Zod's CommonJS build instead, which runs the moment it is required,
+	// so it is always ready. Trade-off: the bundle holds two copies of Zod
+	// (about 1 MB more). Revisit when Wrangler's esbuild fixes the ordering.
+	"alias": {
+		"zod/v4": "zod"
+	},
 	// Not a secret: the Worker's public origin. Better Auth builds its issuer
 	// (/api/auth) and the MCP resource (/mcp) from it. .dev.vars sets it to
 	// http://localhost:8787 for `npm run dev`.
