@@ -90,8 +90,6 @@ describe("note resources", () => {
   });
 });
 
-// The list-changed notification is checked by hand with two curl commands
-// against npm run dev, not here. In the test runner, a
-// subscriptions/listen stream opened by the test cannot be written to from a
-// second request: workerd refuses with "Cannot perform I/O on behalf of a
-// different request".
+// The list-changed notification is tested in test/notifications.test.ts,
+// which calls the Worker's fetch handler directly so the listen stream and
+// the tool call run in the same test request.

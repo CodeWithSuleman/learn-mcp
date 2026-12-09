@@ -12,9 +12,13 @@ import type { ClientMetadataResourceFetch } from "@better-auth/oauth-provider";
 // - HTTPS only, and only GET or HEAD.
 // - Refuse IP-literal hosts that are not public, and names that only exist on
 //   private networks (localhost, *.local, *.internal and so on).
-// - Never follow a redirect: 301, 302, 303, 307 and 308 come back to the plugin,
-//   which treats them as a failure. 304 Not Modified also comes back as is, so
-//   the plugin can revalidate a cached document with If-None-Match.
+// - Never follow a redirect. fetch() runs with redirect: "manual", and any
+//   redirect it gets back (301, 302, 303, 307 or 308) is refused right here, so
+//   the document must be served directly at its client_id URL. Better Auth's
+//   plugin would also reject it, but we don't rely on that.
+// - Let 304 Not Modified through as is. The plugin revalidates a cached
+//   document with If-None-Match (and If-Modified-Since), and a 304 means
+//   "your copy is still good".
 // Workers fetch() goes out through Cloudflare's network, which cannot reach
 // this Worker's own private network, so DNS rebinding to an internal address
 // has nothing to reach. The plugin itself adds the 5-second timeout and the
@@ -30,13 +34,26 @@ export const fetchClientMetadataResource: ClientMetadataResourceFetch = async (i
   }
   if (url.username || url.password) throw new TypeError("client metadata URL must not contain credentials");
 
-  // classifyHost knows every special-use address range and name (RFC 6890 and
-  // RFC 6761), including cloud metadata names such as metadata.google.internal.
+  // classifyHost knows every special-use IP range (RFC 6890), localhost, and
+  // cloud metadata names such as metadata.google.internal. Other private-only
+  // names (RFC 6761 and friends) are caught by PRIVATE_NAME_SUFFIXES.
   const host = url.hostname.toLowerCase();
   const isPrivateName = !host.includes(".") || PRIVATE_NAME_SUFFIXES.some((suffix) => host.endsWith(suffix));
   if (classifyHost(host).kind !== "public" || isPrivateName) {
     throw new TypeError("client metadata host must be a public address or name");
   }
 
-  return fetch(request, { redirect: "manual" });
+  const response = await fetch(request, { redirect: "manual" });
+  if (isRedirect(response.status)) {
+    await response.body?.cancel();
+    throw new TypeError(
+      `client metadata must be served directly, but ${url.origin} answered with a redirect (HTTP ${response.status})`,
+    );
+  }
+  return response;
 };
+
+// Every 3xx except 304 Not Modified, which is a cache answer, not a redirect.
+function isRedirect(status: number): boolean {
+  return status >= 300 && status < 400 && status !== 304;
+}

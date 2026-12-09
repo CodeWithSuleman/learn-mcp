@@ -62,6 +62,19 @@ export function buildAuthOptions(database: BetterAuthOptions["database"]) {
     disabledPaths: ["/token"],
     // Better Auth sends anonymous usage data by default. Keep it off.
     telemetry: { enabled: false },
+    // Limits how often one address may call the auth endpoints: 3 tries per
+    // 10 seconds for sign-in and sign-up, 100 per 10 seconds for the rest.
+    // Better Auth only turns this on when NODE_ENV is "production", which a
+    // Worker never sets, so we turn it on ourselves. The counts live in this
+    // Worker copy's memory, so they slow down guessing passwords rather than
+    // stop it outright (see NOTES.md).
+    rateLimit: { enabled: true, storage: "memory" },
+    advanced: {
+      // The caller's address, for rate limits and the session record.
+      // Cloudflare sets CF-Connecting-IP itself, while X-Forwarded-For (the
+      // default) can start with any value the caller likes.
+      ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] },
+    },
     databaseHooks: {
       user: {
         create: {
@@ -157,6 +170,15 @@ export function buildAuthOptions(database: BetterAuthOptions["database"]) {
         allowDynamicClientRegistration: true,
         allowUnauthenticatedClientRegistration: true,
         clientRegistrationDefaultScopes: SCOPES,
+        // Claude's and ChatGPT's servers call the token and registration
+        // endpoints for all of their users from a few shared addresses, so the
+        // per-address limits (20 and 5 a minute by default) would soon turn
+        // real users away. Browsers still get the default limits on sign-in
+        // and authorize.
+        rateLimit: {
+          token: { window: 60, max: 600 },
+          register: { window: 60, max: 60 },
+        },
       }),
 
       // Client ID Metadata Documents: a client's ID is an HTTPS URL to a JSON

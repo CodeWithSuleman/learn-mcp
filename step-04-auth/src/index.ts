@@ -17,6 +17,7 @@ import { requireMcpAuth } from "@better-auth/mcp";
 import { auth, MCP_RESOURCE } from "./auth";
 import { currentRole, identityOf, noteOwnerOf, type Identity } from "./identity";
 import { servePage } from "./pages";
+import { notifyNotesChanged, serveListen } from "./listen";
 
 // Shared schema pieces, so every tool describes a note the same way.
 const noteId = z
@@ -183,8 +184,9 @@ function createServer(): McpServer {
       } catch (error) {
         return storageError(error);
       }
-      // The list of note:// resources changed. See the note on handler below.
-      handler.notify.resourcesChanged();
+      // This user's list of note:// resources changed. Only their own
+      // listen streams hear about it (src/listen.ts).
+      notifyNotesChanged(noteOwnerOf(ctx));
       return {
         content: [{ type: "text", text: `Created note ${created.id} "${created.title}".` }],
         structuredContent: { ...created },
@@ -212,7 +214,7 @@ function createServer(): McpServer {
         return storageError(error);
       }
       if (!deleted) return notFound(id);
-      handler.notify.resourcesChanged();
+      notifyNotesChanged(noteOwnerOf(ctx));
       return {
         content: [{ type: "text", text: `Deleted note ${id}.` }],
         structuredContent: { id, deleted: true as const },
@@ -262,15 +264,14 @@ function createServer(): McpServer {
 }
 
 // Created once when the Worker starts. It holds no request data: it only
-// knows how to call the factory and speak Streamable HTTP at /mcp.
-//
-// handler.notify sends list-changed notifications to the subscriptions/listen
-// streams open on this handler. Those streams live in this Worker copy's
-// memory, so a notification only reaches clients whose stream is open on the
-// same copy that ran create_note or delete_note. That's fine here: lists are
-// never cached (ttlMs 0), so every client still sees fresh notes on its next
-// resources/list, and the notification is only a hint to ask again sooner.
+// knows how to call the factory and speak Streamable HTTP at /mcp. It answers
+// every /mcp request except subscriptions/listen, and nothing ever publishes
+// on its notify, so no notification can leak through it.
 const handler = createMcpHandler(createServer, { route: "/mcp" });
+
+// A listen stream gets a handler of its owner's own (src/listen.ts), built
+// the same way.
+const newListenHandler = () => createMcpHandler(createServer, { route: "/mcp" });
 
 // Where the 401 points clients to find our authorization server.
 const RESOURCE_METADATA_URL = `${new URL(MCP_RESOURCE).origin}/.well-known/oauth-protected-resource/mcp`;
@@ -309,7 +310,7 @@ const protectedMcp = requireMcpAuth(
     const identity: Identity = { userId, orgId, role, clientId };
     const scope = typeof claims.scope === "string" ? claims.scope : "";
     const token = request.headers.get("Authorization")?.replace(/^\S+\s+/, "") ?? "";
-    return handler.fetch(request, {
+    const options = {
       authInfo: {
         token,
         clientId,
@@ -319,10 +320,31 @@ const protectedMcp = requireMcpAuth(
         resourceMetadataUrl: RESOURCE_METADATA_URL,
         extra: { identity },
       },
-    });
+    };
+    // The 2026-07-28 protocol names the method in the Mcp-Method header, and
+    // the SDK checks that it matches the body. A listen stream goes to the
+    // owner's own handler; everything else to the shared one.
+    if (request.headers.get("Mcp-Method") === "subscriptions/listen") {
+      return serveListen({ orgId, userId }, request, options, newListenHandler);
+    }
+    return handler.fetch(request, options);
   },
   { resource: MCP_RESOURCE },
 );
+
+// The MCP handler adds CORS headers to the answers it gives, but a 401 or 403
+// from the token check above never reaches it. Add the same
+// Access-Control-Allow-Origin there, and expose WWW-Authenticate, so a
+// browser-based client can read the challenge and start sign-in. "*" is safe
+// here: /mcp only accepts a bearer token, never a cookie, and a browser never
+// sends credentials to a "*" origin.
+function withCors(response: Response): Response {
+  if (response.headers.has("Access-Control-Allow-Origin")) return response;
+  const headers = new Headers(response.headers);
+  headers.set("Access-Control-Allow-Origin", "*");
+  headers.set("Access-Control-Expose-Headers", "WWW-Authenticate, mcp-session-id");
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
 
 function jsonRpcError(status: number, message: string, headers: Record<string, string> = {}): Response {
   return Response.json(
@@ -352,7 +374,13 @@ export default {
     if (page) return page;
 
     // /mcp needs a valid access token. Any other path gets a 404.
-    if (pathname === "/mcp") return protectedMcp(request);
+    if (pathname === "/mcp") {
+      // A browser-based client (such as the MCP Inspector) first sends a CORS
+      // preflight, which never carries a token. The MCP handler answers it,
+      // after its own Origin check, so the real request can follow.
+      if (request.method === "OPTIONS") return handler(request, env, ctx);
+      return withCors(await protectedMcp(request));
+    }
     return handler(request, env, ctx);
   },
 } satisfies ExportedHandler<Env>;

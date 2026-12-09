@@ -66,6 +66,40 @@ describe("/mcp requires a valid token", () => {
     expect(response.headers.get("WWW-Authenticate")).toContain('error="invalid_token"');
   });
 
+  it("refuses an expired token signed by our own key", async () => {
+    const real = decodeJwt((await signUpAndConnect("expired@example.com")).accessToken);
+    const now = Math.floor(Date.now() / 1000);
+    const { token } = await auth.api.signJWT({ body: { payload: { ...real, iat: now - 7200, exp: now - 3600 } } });
+    expect(decodeJwt(token).exp).toBe(now - 3600);
+    const response = await listTools(`Bearer ${token}`);
+    expect(response.status).toBe(401);
+    expect(response.headers.get("WWW-Authenticate")).toContain('error="invalid_token"');
+  });
+
+  it("refuses a token signed by our own key but naming another issuer", async () => {
+    const real = decodeJwt((await signUpAndConnect("issuer@example.com")).accessToken);
+    const { token } = await auth.api.signJWT({
+      body: { payload: { ...real, iss: "https://learn-mcp-step-03.codewithsuleman.workers.dev/api/auth" } },
+    });
+    const response = await listTools(`Bearer ${token}`);
+    expect(response.status).toBe(401);
+  });
+
+  it("refuses an unsigned token (alg none)", async () => {
+    const real = decodeJwt((await signUpAndConnect("unsigned@example.com")).accessToken);
+    const encode = (part: object) => btoa(JSON.stringify(part)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    const response = await listTools(`Bearer ${encode({ alg: "none", typ: "JWT" })}.${encode(real)}.`);
+    expect(response.status).toBe(401);
+  });
+
+  it("refuses a token with no company in it", async () => {
+    const { org_id: _dropped, ...real } = decodeJwt((await signUpAndConnect("no-company@example.com")).accessToken);
+    const { token } = await auth.api.signJWT({ body: { payload: real } });
+    const response = await listTools(`Bearer ${token}`);
+    expect(response.status).toBe(401);
+    expect(response.headers.get("WWW-Authenticate")).toContain('error="invalid_token"');
+  });
+
   it("accepts a valid token", async () => {
     const { accessToken } = await signUpAndConnect("valid@example.com");
     const response = await listTools(`Bearer ${accessToken}`);
@@ -86,5 +120,48 @@ describe("/mcp requires a valid token", () => {
     expect(response.status).toBe(403);
     const body = (await response.json()) as { error: { message: string } };
     expect(body.error.message).toContain("no longer a member");
+  });
+});
+
+// Browser-based MCP clients (such as the MCP Inspector) need CORS. Claude and
+// ChatGPT connect from their servers and don't.
+describe("/mcp CORS", () => {
+  it("answers a browser's preflight without a token", async () => {
+    const response = await exports.default.fetch(MCP_URL, {
+      method: "OPTIONS",
+      headers: {
+        Host: new URL(MCP_URL).host,
+        Origin: "http://localhost:6274",
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "authorization, content-type",
+      },
+    });
+    expect(response.status).toBeLessThan(300);
+    expect(response.headers.get("Access-Control-Allow-Headers")).toMatch(/Authorization/i);
+  });
+
+  it("lets a browser read the 401 challenge", async () => {
+    const response = await listTools();
+    expect(response.status).toBe(401);
+    expect(response.headers.get("Access-Control-Allow-Origin")).toBe("*");
+    expect(response.headers.get("Access-Control-Expose-Headers")).toContain("WWW-Authenticate");
+  });
+
+  it("still rejects a request from another website's page", async () => {
+    const { accessToken } = await signUpAndConnect("cors@example.com");
+    const response = await exports.default.fetch(MCP_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        "MCP-Protocol-Version": "2026-07-28",
+        "Mcp-Method": "tools/list",
+        Host: new URL(MCP_URL).host,
+        Origin: "https://evil.example",
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta: META } }),
+    });
+    expect(response.status).toBe(403);
   });
 });

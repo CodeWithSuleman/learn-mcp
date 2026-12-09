@@ -6,8 +6,19 @@ export const ORIGIN = "https://learn-mcp-step-04.codewithsuleman.workers.dev";
 export const MCP_URL = `${ORIGIN}/mcp`;
 const REDIRECT_URI = "https://claude.ai/api/mcp/auth_callback";
 
+// Each call comes from a new made-up address, as if from a different person,
+// so the auth rate limits (3 sign-ins per 10 seconds per address) don't slow
+// the tests down. test/rate-limit.test.ts checks the limits themselves.
 function fetchWorker(path: string, init: RequestInit = {}) {
-  return exports.default.fetch(`${ORIGIN}${path}`, { redirect: "manual", ...init });
+  const headers = new Headers(init.headers);
+  if (!headers.has("CF-Connecting-IP")) headers.set("CF-Connecting-IP", randomTestIp());
+  return exports.default.fetch(`${ORIGIN}${path}`, { redirect: "manual", ...init, headers });
+}
+
+// An address in 198.18.0.0/15, the range set aside for testing (RFC 2544).
+export function randomTestIp(): string {
+  const [a, b] = crypto.getRandomValues(new Uint8Array(2));
+  return `198.18.${a}.${b}`;
 }
 
 function base64Url(bytes: ArrayBuffer | Uint8Array) {

@@ -77,6 +77,7 @@ const SELECT_COMPANY = page(
 const CONSENT = page(
   "Allow access",
   `<h1>Allow <span id="client-name">this app</span> to use your notes?</h1>
+<p id="client-check" class="muted"></p>
 <p>After you allow it, you will be sent to <code id="redirect-host"></code>.</p>
 <p class="muted">It asks for: <span id="scopes"></span></p>
 <form id="consent">
@@ -167,6 +168,15 @@ if (consent) {
   // The MCP spec asks the consent screen to show where the browser goes next.
   try { document.getElementById("redirect-host").textContent = new URL(params.get("redirect_uri") || "").host; }
   catch { document.getElementById("redirect-host").textContent = "(unknown)"; }
+  // Anyone can register an app through Dynamic Client Registration and call it
+  // "Claude". A Client ID Metadata Document is different: its client_id is a
+  // URL on the app's own website, and we fetched the app's details from there.
+  // So say which one this is, to help people spot a fake.
+  let checkedAt = "";
+  try { const url = new URL(clientId); if (url.protocol === "https:") checkedAt = url.host; } catch {}
+  document.getElementById("client-check").textContent = checkedAt
+    ? "This app's details come from " + checkedAt + "."
+    : "This app registered itself, so its name is not checked. Only allow it if you just added this server in Claude, ChatGPT or another app you trust.";
   document.getElementById("scopes").textContent = (params.get("scope") || "your account").split(" ").join(", ");
   call("/oauth2/public-client?client_id=" + encodeURIComponent(clientId), undefined, "GET").then((client) => {
     if (client && client.client_name) document.getElementById("client-name").textContent = client.client_name;
