@@ -66,8 +66,10 @@ export function buildAuthOptions(database: BetterAuthOptions["database"]) {
     // 10 seconds for sign-in and sign-up, 100 per 10 seconds for the rest.
     // Better Auth only turns this on when NODE_ENV is "production", which a
     // Worker never sets, so we turn it on ourselves. The counts live in this
-    // Worker copy's memory, so they slow down guessing passwords rather than
-    // stop it outright (see NOTES.md).
+    // Worker copy's memory, and Cloudflare runs many copies, so someone whose
+    // requests reach different copies gets more tries. Treat this as a brake
+    // on password guessing, not a wall. A shared counter (a Durable Object or
+    // Cloudflare's Rate Limiting binding) is deferred, see NOTES.md.
     rateLimit: { enabled: true, storage: "memory" },
     advanced: {
       // The caller's address, for rate limits and the session record.

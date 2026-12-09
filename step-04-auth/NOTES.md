@@ -2,7 +2,7 @@ https://learn-mcp-step-04.codewithsuleman.workers.dev/mcp
 
 # Step 04 notes: auth with Better Auth and D1
 
-**Done when:** _(write your one sentence here)_
+**Done when:** _(Nobody can use /mcp without signing in; each user sees and changes only their own notes, scoped by the company and user from the verified token; only admins can use list_company_members; the deployed server works in Claude and ChatGPT; and all tests pass, including the isolation tests.)_
 
 The step 03 notes server, copied as the Worker `learn-mcp-step-04` with its own KV namespace (`learn-mcp-step-04-notes`, binding `NOTES`) and a new D1 database for sign-in (`learn-mcp-step-04-auth`, binding `DB`), so steps 02 and 03 keep working while they are graded.
 
@@ -77,22 +77,52 @@ The consent screenshots were taken before the "app's details come from ..." line
 
 ## Still open
 
-- **Rate limits are kept per Worker copy.** They slow down password guessing but can't stop someone spread over many Cloudflare locations. A shared limit needs a database table or Cloudflare's Rate Limiting binding.
-- **Emails are not verified,** so anyone can sign up with an address they don't own. Today that only gives them a personal company of their own. It matters once invitations exist.
+- **Rate limits are kept per Worker copy.** They slow down password guessing but can't stop someone spread over many Cloudflare copies. A shared limit needs a Durable Object or Cloudflare's Rate Limiting binding (deferred).
+- **Emails are not verified,** so anyone can sign up with an address they don't own. Today that only gives them a personal company of their own. It matters once invitations exist (deferred: needs an email service).
+- **The CIMD fetcher can't check the resolved address** of a client's document URL, because a Worker has no DNS API (deferred: an egress proxy that checks the address).
 - **Registration is open** (needed for DCR). The rate limit slows it, but old unused registrations are never cleaned up.
 - **Notifications only reach streams on the same Worker copy** that ran the tool (they are only a hint; lists are never cached).
 - **An access token stays valid until it expires** (1 hour) after the user revokes the app. Removing someone from the company takes effect at once, because the role is checked on every request.
 
+## Second AI review
+
+ChatGPT reviewed a zip of `step-04-auth/` (code, tests and the README, without NOTES.md, the screenshots or Claude's grades).
+
+| Area | ChatGPT's grade |
+| --- | --- |
+| Correctness | 9.0 |
+| Security and tenant isolation | 8.5 |
+| Clarity | 9.3 |
+
+**Its main conclusion:** the architecture is sound. Identity comes from the verified token, the role is checked in D1 on every request, and notes, resources, the prompt and notifications are all scoped to the company and user. It found no way for one user or company to read or change another's notes, and recommended keeping the current structure.
+
+| Finding | Holds? | What we did |
+| --- | --- | --- |
+| 1. Rate limits are kept in each Worker copy's memory, so they can be spread across copies | Yes | **Deferred.** A shared counter needs a Durable Object or Cloudflare's Rate Limiting binding, which is new infrastructure for a later step (step 11 covers Durable Objects, step 16 security hardening). The code comment in `src/auth.ts` now says plainly that this is a brake on password guessing, not a wall. |
+| 2. The CIMD fetcher can't check or pin the address a name resolves to | Yes, as a limit of Workers | **Documented, deferred.** A Worker has no DNS API, so pinning isn't possible here. We already refuse private IPs, private names, redirects and non-HTTPS. `src/cimd-fetch.ts` now states the remaining risk and the stronger fix (an egress proxy that checks the address). We have not tested how Cloudflare treats a public name that resolves to a private address. |
+| 3. Emails aren't verified | Yes | **Deferred.** It needs an email service. There are no invitations yet, so today a fake address only gets its own personal company. Verification must come before invitations. |
+| 4. Deployment and real Claude and ChatGPT use aren't shown | No | **Rejected.** The zip left out NOTES.md and the screenshots on purpose. The deployed `/mcp` URL was live-checked on 2026-12-09, and both clients worked (see "Test results in each client"). |
+| 5. Submission checklist items are missing from the zip | Partly | **Rejected for the zip, open for me:** NOTES.md and the screenshots exist. The defence video, the tag, the push and the form are mine to do. |
+| "Could not run the tests" | n/a | The typecheck and all 82 tests pass on my PC. |
+
 ## Practice
 
-_(your answers here, for example `Practice: 1 B, 2 D, 3 A, …`, then your score)_
+_(`Practice: 1B, 2C, 3D, 4A, 5B, 6C, 7A, 8D, 9C, 10A`, `Score: 10/10`)_
 
 ## Defence video
 
-_(link here)_
+_([Defence Video](https://www.loom.com/share/80103be29fa44a8f9314dfb284d8b12e))_
 
 ## Reflection
 
-1. _(what you learned)_
-2. _(what was hard and how you got past it)_
-3. _(what you will learn next on your own)_
+1. **What I learned**
+
+_(I learned how to secure an MCP server using Better Auth and OAuth. I understood access tokens, company-based authorization, tenant isolation, CIMD, DCR, and how to protect tools and resources. I also learned how to use D1 for authentication data and KV for storing user notes securely.)_
+
+2. **What was hard and how I got past it**
+
+_(The most challenging part was understanding authentication and company-level data isolation. Initially, I was confused about how the server identifies a user's company from the access token and prevents users from accessing other users' notes. I overcame this by studying the authentication flow, understanding token verification, reviewing the code, and running security tests.)_
+
+3. **What I will learn next on my own**
+
+_(I will learn more about OAuth security, MCP authorization, enterprise-managed authorization, and advanced tenant isolation. I also want to improve my skills in security testing and understand how to build and deploy production-ready MCP servers.)_

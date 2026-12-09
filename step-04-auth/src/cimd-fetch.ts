@@ -19,10 +19,15 @@ import type { ClientMetadataResourceFetch } from "@better-auth/oauth-provider";
 // - Let 304 Not Modified through as is. The plugin revalidates a cached
 //   document with If-None-Match (and If-Modified-Since), and a 304 means
 //   "your copy is still good".
-// Workers fetch() goes out through Cloudflare's network, which cannot reach
-// this Worker's own private network, so DNS rebinding to an internal address
-// has nothing to reach. The plugin itself adds the 5-second timeout and the
-// 5 KB size limit.
+// The plugin itself adds the 5-second timeout and the 5 KB size limit.
+//
+// What this can't do: check the address a name resolves to. A public-looking
+// name could point at a private address (DNS rebinding). Here that matters
+// less than on a normal server, because Workers fetch() goes out through
+// Cloudflare's network, not from a machine inside a private network, and this
+// Worker has no private network of its own. We rely on that and haven't tested
+// it. A stronger fix would send these fetches through an egress proxy that
+// resolves and checks the address (deferred, see NOTES.md).
 const PRIVATE_NAME_SUFFIXES = [".localhost", ".local", ".internal", ".lan", ".home.arpa", ".test", ".invalid"];
 
 export const fetchClientMetadataResource: ClientMetadataResourceFetch = async (input, init) => {
