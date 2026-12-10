@@ -300,6 +300,56 @@ erDiagram
 
 Every relationship above includes `org_id` in the foreign key, so each line connects rows of one company only.
 
+## The three read-only tools
+
+| Tool | What it does | When the model should use it |
+| --- | --- | --- |
+| `describe_schema` | The five tables with their columns, types, primary key, foreign keys, `UNIQUE` and `CHECK` constraints, read live from Postgres's catalog, plus how many rows **your** company has in each | "How is the sales data organised?", or before explaining an answer |
+| `answer_business_question` | One of ten fixed questions, with an optional date range (`from`, `to`) and, for top lists, a `limit` (1 to 20, default 5). Amounts are in PKR | Any question about revenue, best sellers, customers, categories, cities, order value, price changes or products that didn't sell |
+| `compare_designs` | Asks one question of the old spreadsheet and of your company's normalized tables, and reports each difference and the anomaly behind it | "Why does normalization matter?", or "Why did the spreadsheet give a customer two cities?" |
+
+**The ten questions:**
+- `monthly_revenue`
+- `top_products` and `top_customers` (these two use `limit`)
+- `revenue_by_category` and `revenue_by_city`
+- `average_order_value`
+- `orders_per_customer`
+- `inactive_customers` (no order in the 90 days before the end of the range)
+- `price_changes`
+- `products_not_sold`
+
+**The four comparisons:** `monthly_revenue`, `revenue_by_category`, `product_list` and `customer_cities`.
+
+**How they stay safe:**
+- **No SQL from the model.** The questions are an enum, and each one runs a fixed query in `src/sales.ts`. Dates and the limit are passed as parameters (`$2`, `$3`, `$4`), never pasted into SQL. An extra field such as `sql` is dropped by the input schema, and a test checks that sending `sql: "DELETE FROM orders"` changes nothing.
+- **One company only.** `$1` is always `orgId` from the verified token. Every query filters on it, and every join matches `org_id` too. A test signs in a second company with no data and gets empty answers, never the first company's.
+- **Read-only twice over.**
+  - All three tools carry `readOnlyHint: true`.
+  - Every query runs inside `BEGIN READ ONLY`, so Postgres refuses any write, even one caused by a mistake in our own SQL. A test checks this.
+  - The real walls (a limited role and row-level security) come in step 06.
+- **Small answers.** Top lists take at most 20 rows, everything else stops at 100, and `compare_designs` shows at most 25 differences.
+- **Clear errors.** An unknown question, a badly formed date, a range that ends before it starts, or a limit over 20 each get a message the model can act on. A database outage returns "temporarily unavailable", and the details go only to the log.
+
+**About `compare_designs`:** the spreadsheet (`staging.flat_sales`) is Stockroom's sample, the same for everyone, and holds no company's data. The tool compares it with **your** company's tables, so it only makes sense for a company that holds the sample (after `db:seed-company`). A company with no sales gets a clear message instead.
+
+**Checked on the dev branch (Postgres 18.7)**, for the demo company, by a throwaway local Worker running the real `src/sales.ts` through `pg`:
+- `describe_schema`: 8, 10, 13, 196 and 398 rows.
+- `average_order_value`: 196 orders, PKR 9,286,425, an average of PKR 47,379.72.
+- Top product: Cooking Oil 5L. Top customer: Multan Mart.
+- `price_changes`: Basmati Rice (2,450 to 2,650) and Wheat Flour.
+- `compare_designs`:
+  - `monthly_revenue`: 4 months too low, because 4 list rows were skipped.
+  - `revenue_by_category`: 6 differences, including "Oil".
+  - `customer_cities`: one difference, Al-Madina Store "Lahore / Rawalpindi" against "Rawalpindi".
+
+### Prompts to try in Claude and ChatGPT
+
+- "Explain how my sales database is organised: the tables, their keys, and why each foreign key includes the company."
+- "Which three products brought in the most revenue between January and June 2026?"
+- "Show me revenue by month for 2026 and tell me which month was best."
+- "Which products changed price during the year, and why do old orders still show the old price?"
+- "Why did the old spreadsheet give Al-Madina Store two different cities, and how does the new design stop that?"
+
 ## Carried over from step 04
 
 `src/auth.ts` and `src/cimd-fetch.ts` refer to deferred items in step 04's `NOTES.md`. They still apply here unchanged:

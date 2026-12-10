@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { withDatabase } from "../src/db";
+import { withDatabase, withReadOnlyTransaction } from "../src/db";
 import { applyMigrations, checksum, type Migration } from "../scripts/migrations.ts";
 
 // These run in the Workers runtime and talk to the test run's own Postgres
@@ -21,6 +21,14 @@ describe("the pg connection (src/db.ts)", () => {
     await expect(withDatabase((client) => client.query("SELECT * FROM no_such_table"))).rejects.toThrow(/no_such_table/);
     const one = await withDatabase(async (client) => (await client.query<{ n: number }>("SELECT 1 AS n")).rows[0]?.n);
     expect(one).toBe(1);
+  });
+
+  it("withReadOnlyTransaction refuses any write, so a read-only tool can never change data", async () => {
+    await expect(
+      withReadOnlyTransaction((client) => client.query("CREATE TABLE should_never_exist (id integer)")),
+    ).rejects.toThrow(/read-only transaction/);
+    const exists = await withDatabase(async (client) => (await client.query("SELECT to_regclass('should_never_exist') AS t")).rows[0]?.t);
+    expect(exists).toBeNull();
   });
 
   it("has the schema_migrations table that npm run db:migrate records into", async () => {

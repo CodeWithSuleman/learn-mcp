@@ -9,9 +9,9 @@ interface ToolsListResponse {
 }
 
 describe("tools/list", () => {
-  // Step 05 removed the KV notes tools. Until the sales tools arrive, the
-  // server offers only step 04's admin tool, and never step 02's bad "save" tool.
-  it("lists only the admin tool: no notes tools and no bad 'save' tool", async () => {
+  // Step 05 replaced the KV notes tools with three read-only sales tools.
+  // Step 04's admin tool stays, and step 02's bad "save" tool never appears.
+  it("lists the three sales tools and the admin tool, and no notes or bad 'save' tool", async () => {
     const response = await exports.default.fetch("http://example.com/mcp", {
       method: "POST",
       headers: {
@@ -28,7 +28,7 @@ describe("tools/list", () => {
     expect(body.error).toBeUndefined();
 
     const names = (body.result?.tools ?? []).map((tool) => tool.name).sort();
-    expect(names).toEqual(["list_company_members"]);
+    expect(names).toEqual(["answer_business_question", "compare_designs", "describe_schema", "list_company_members"]);
     expect(names).not.toContain("save");
   });
 });

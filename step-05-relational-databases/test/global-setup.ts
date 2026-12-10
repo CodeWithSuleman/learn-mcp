@@ -19,7 +19,10 @@ let server: PGLiteSocketServer | undefined;
 
 export async function setup() {
   db = await PGlite.create();
-  server = new PGLiteSocketServer({ db, host: TEST_DB_HOST, port: TEST_DB_PORT });
+  // maxConnections defaults to 1, and a request's new connection can arrive
+  // while the previous one is still closing, which the server would refuse
+  // ("Connection terminated unexpectedly"). Queries still run one at a time.
+  server = new PGLiteSocketServer({ db, host: TEST_DB_HOST, port: TEST_DB_PORT, maxConnections: 10 });
   await server.start();
 
   // Apply every migration in db/migrations/, with the same runner as

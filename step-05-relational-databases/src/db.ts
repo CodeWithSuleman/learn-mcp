@@ -56,3 +56,21 @@ export async function withDatabase<T>(fn: (client: Client) => Promise<T>): Promi
     await client.end().catch((error: unknown) => console.error("Closing the Postgres connection failed", error));
   }
 }
+
+// For read-only tools: runs fn inside a READ ONLY transaction, so even a
+// mistake in our own SQL can't change data. Postgres refuses any write in
+// it. (Step 05's Worker still connects as the owner role; step 06 adds a
+// limited role, and row-level security, as the real walls.)
+export async function withReadOnlyTransaction<T>(fn: (client: Client) => Promise<T>): Promise<T> {
+  return withDatabase(async (client) => {
+    await client.query("BEGIN READ ONLY");
+    try {
+      const result = await fn(client);
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => console.error("Rollback failed", rollbackError));
+      throw error;
+    }
+  });
+}
