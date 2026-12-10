@@ -10,5 +10,5 @@
     "allowImportingTsExtensions": true,
     "erasableSyntaxOnly": true
   },
-  "include": ["./migrate.ts", "./migrations.ts"]
+  "include": ["./migrate.ts", "./migrations.ts", "./seed.ts", "./seed-company.ts"]
 }

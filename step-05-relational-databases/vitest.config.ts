@@ -32,6 +32,10 @@ export default defineConfig(async () => {
       setupFiles: ["./test/setup.ts"],
       // Starts the test run's own Postgres (PGlite) and applies db/migrations/.
       globalSetup: ["./test/global-setup.ts"],
+      // One test file at a time. PGlite is a single Postgres session shared
+      // by every connection, so one file's BEGIN or ROLLBACK would land in
+      // another file's work. Neon gives each connection its own session.
+      fileParallelism: false,
     },
   };
 });

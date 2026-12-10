@@ -12,10 +12,10 @@ BETTER_AUTH_URL=http://localhost:8787
 # connection string (its host has "-pooler" in it). Neon console: your
 # project, the dev branch, Connect, "Connection pooling" on.
 # In production: npx wrangler secret put DATABASE_URL (the step-05 branch's pooled string).
-DATABASE_URL=postgresql://user:password@ep-example-pooler.region.aws.neon.tech/neondb?sslmode=require
+DATABASE_URL=postgresql://user:password@ep-example-pooler.region.aws.neon.tech/neondb?sslmode=verify-full
 
 # For `npm run db:migrate` only (Node.js, never the Worker): DIRECT
 # connection strings ("Connection pooling" off, no "-pooler" in the host).
-MIGRATE_URL_DEV=postgresql://user:password@ep-example.region.aws.neon.tech/neondb?sslmode=require
+MIGRATE_URL_DEV=postgresql://user:password@ep-example.region.aws.neon.tech/neondb?sslmode=verify-full
 # Only needed for: npm run db:migrate -- --target step-05
-MIGRATE_URL_STEP05=postgresql://user:password@ep-example.region.aws.neon.tech/neondb?sslmode=require
+MIGRATE_URL_STEP05=postgresql://user:password@ep-example.region.aws.neon.tech/neondb?sslmode=verify-full
