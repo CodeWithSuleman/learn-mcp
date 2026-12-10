@@ -1,0 +1,14 @@
+{
+  // Type-checks the migration runner, which runs in Node.js (node runs .ts
+  // files directly), not in the Worker.
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "lib": ["es2024"],
+    "types": ["node"],
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true
+  },
+  "include": ["./migrate.ts", "./migrations.ts"]
+}

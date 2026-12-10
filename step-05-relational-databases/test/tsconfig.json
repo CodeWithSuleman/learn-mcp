@@ -1,0 +1,11 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "moduleResolution": "bundler",
+    // The tests import the migration runner, which names its .ts files.
+    "allowImportingTsExtensions": true,
+    // Types for the cloudflare:test and cloudflare:workers modules.
+    "types": ["../worker-configuration.d.ts", "@cloudflare/vitest-plugin/types"]
+  },
+  "include": ["./**/*.ts", "../worker-configuration.d.ts"]
+}

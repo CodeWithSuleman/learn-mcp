@@ -1,0 +1,48 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "learn-mcp-step-05",
+	"main": "src/index.ts",
+	// 2026-12-06 is the newest date the installed workerd supports (step 05 was
+	// created 2026-12-09). No nodejs_compat flag is needed,
+	// because Node.js compatibility is on by default from 2026-08-04.
+	"compatibility_date": "2026-12-06",
+	"observability": {
+		"enabled": true
+	},
+	// Fixes "ZodLazy is not a constructor" at startup. A Better Auth file is
+	// loaded with a dynamic import(), so esbuild wraps Zod to start only on
+	// demand. The MCP SDK imports "zod/v4" at the top level, and esbuild skips
+	// the call that would start Zod first (Zod marks its files side-effect free),
+	// so the SDK used Zod's classes before they existed. With this alias the SDK
+	// loads Zod's CommonJS build instead, which runs the moment it is required,
+	// so it is always ready. Trade-off: the bundle holds two copies of Zod
+	// (about 1 MB more). Revisit when Wrangler's esbuild fixes the ordering.
+	"alias": {
+		"zod/v4": "zod"
+	},
+	// Not a secret: the Worker's public origin. Better Auth builds its issuer
+	// (/api/auth) and the MCP resource (/mcp) from it. .dev.vars sets it to
+	// http://localhost:8787 for `npm run dev`.
+	"vars": {
+		"BETTER_AUTH_URL": "https://learn-mcp-step-05.codewithsuleman.workers.dev"
+	},
+	// Secrets the Worker needs. Locally they come from .dev.vars, in production
+	// from `npx wrangler secret put <NAME>`. Listing them here also gives them a
+	// type in worker-configuration.d.ts.
+	// - BETTER_AUTH_SECRET: signs auth cookies and tokens.
+	// - DATABASE_URL: the Neon connection string (pooled) for the business
+	//   database. Step 06 swaps it for a Hyperdrive binding.
+	"secrets": {
+		"required": ["BETTER_AUTH_SECRET", "DATABASE_URL"]
+	},
+	"d1_databases": [
+		{
+			// Step 05's own auth database, learn-mcp-step-05-auth: users, sessions,
+			// OAuth clients and companies. Later steps get their own.
+			"binding": "DB",
+			"database_name": "learn-mcp-step-05-auth",
+			"database_id": "84525a28-2288-4129-ad18-6302fdba9397",
+			"migrations_dir": "migrations"
+		}
+	]
+}

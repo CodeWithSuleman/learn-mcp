@@ -1,0 +1,21 @@
+# Copy this file to .dev.vars for real values. .dev.vars is gitignored, so never commit it.
+
+# Signs cookies and OAuth requests, and encrypts the JWT signing key.
+# Make one with: npx auth secret   (or: openssl rand -base64 32)
+# Use a different value in production: npx wrangler secret put BETTER_AUTH_SECRET
+BETTER_AUTH_SECRET=replace-with-a-long-random-value
+
+# For `npm run dev` only. Production uses the value in wrangler.jsonc.
+BETTER_AUTH_URL=http://localhost:8787
+
+# The business database, for `npm run dev`: the Neon *dev* branch's POOLED
+# connection string (its host has "-pooler" in it). Neon console: your
+# project, the dev branch, Connect, "Connection pooling" on.
+# In production: npx wrangler secret put DATABASE_URL (the step-05 branch's pooled string).
+DATABASE_URL=postgresql://user:password@ep-example-pooler.region.aws.neon.tech/neondb?sslmode=require
+
+# For `npm run db:migrate` only (Node.js, never the Worker): DIRECT
+# connection strings ("Connection pooling" off, no "-pooler" in the host).
+MIGRATE_URL_DEV=postgresql://user:password@ep-example.region.aws.neon.tech/neondb?sslmode=require
+# Only needed for: npm run db:migrate -- --target step-05
+MIGRATE_URL_STEP05=postgresql://user:password@ep-example.region.aws.neon.tech/neondb?sslmode=require

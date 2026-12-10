@@ -1,0 +1,44 @@
+// Runs once in Node.js before any test, and once after the last one.
+//
+// It gives the test run its own real Postgres: PGlite (Postgres compiled to
+// WebAssembly, so nothing to install) behind a small TCP server that speaks
+// the Postgres wire protocol. The Worker under test connects to it with pg,
+// exactly as it connects to Neon, so a wrong SQL statement fails here too. A
+// mock could not catch that. The database lives in memory and disappears
+// when the run ends: no Neon branch, no API key, no cost.
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { PGlite } from "@electric-sql/pglite";
+import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
+import pg from "pg";
+import { applyMigrations, MIGRATION_NAME } from "../scripts/migrations.ts";
+import { TEST_DB_HOST, TEST_DB_PORT, TEST_DATABASE_URL } from "./db-url.ts";
+
+let db: PGlite | undefined;
+let server: PGLiteSocketServer | undefined;
+
+export async function setup() {
+  db = await PGlite.create();
+  server = new PGLiteSocketServer({ db, host: TEST_DB_HOST, port: TEST_DB_PORT });
+  await server.start();
+
+  // Apply every migration in db/migrations/, with the same runner as
+  // `npm run db:migrate`, so the tests always run on the real schema.
+  const dir = join(import.meta.dirname, "..", "db", "migrations");
+  const files = (await readdir(dir)).filter((f) => MIGRATION_NAME.test(f));
+  const migrations = await Promise.all(files.map(async (name) => ({ name, sql: await readFile(join(dir, name), "utf8") })));
+
+  const client = new pg.Client({ connectionString: TEST_DATABASE_URL });
+  client.on("error", (error) => console.error("Test Postgres error:", error.message));
+  await client.connect();
+  try {
+    await applyMigrations(client, migrations);
+  } finally {
+    await client.end();
+  }
+}
+
+export async function teardown() {
+  await server?.stop();
+  await db?.close();
+}
