@@ -175,7 +175,8 @@ function createServer(): McpServer {
       } catch (error) {
         return databaseError(error);
       }
-      const range = from || to ? ` from ${from ?? "the start"} to ${to ?? "the latest order"}` : "";
+      // The range actually applied (inactive_customers ignores a start date).
+      const range = answer.from || answer.to ? ` from ${answer.from ?? "the start"} to ${answer.to ?? "the latest order"}` : "";
       const summary =
         answer.rows.length === 0
           ? `${answer.title}${range}: nothing found. The company may have no sales in this range, or no sales data yet.`

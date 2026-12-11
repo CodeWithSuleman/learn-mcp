@@ -98,7 +98,10 @@ export async function describeSchema(db: Client, orgId: string): Promise<SchemaT
 // ---------------------------------------------------------------- questions
 
 // Every order line of the company in the date range. $1 company, $2 from,
-// $3 to (both may be NULL). Each question starts from this.
+// $3 to (both may be NULL). Each question starts from this. Because lines
+// already holds one company's rows only, a later join to it on customer_id or
+// product_id stays inside the company; joins to the tables themselves match
+// org_id as well.
 const LINES = `
   WITH lines AS (
     SELECT o.order_id, o.order_date, o.customer_id, i.product_id, i.quantity, i.unit_price,
@@ -115,6 +118,8 @@ interface Question {
   // Shown to the model in the tool description, so it can pick the right one.
   description: string;
   usesLimit: boolean;
+  // True when a start date would give a wrong answer, so it is not applied.
+  ignoresFrom?: boolean;
   sql: string;
 }
 
@@ -190,7 +195,7 @@ export const QUESTIONS = {
   },
   orders_per_customer: {
     title: "Orders per customer",
-    description: "every customer with their number of orders and last order date, including customers with no orders",
+    description: "every customer with their number of orders and last order date in the range, including customers with no orders",
     usesLimit: false,
     sql: `${LINES},
       per_customer AS (
@@ -207,8 +212,12 @@ export const QUESTIONS = {
   inactive_customers: {
     title: "Customers with no order in the last 90 days",
     description:
-      "customers whose last order is more than 90 days before the end of the range (or the company's latest order), or who never ordered",
+      "customers whose last order is more than 90 days before the end of the range (or the company's latest order), or who never ordered. Only the end date (to) is used",
     usesLimit: false,
+    // Activity is measured back from the end of the range, so orders before a
+    // start date still count: otherwise a customer who ordered just before it
+    // would wrongly look like one who never ordered.
+    ignoresFrom: true,
     sql: `${LINES},
       range_end AS (
         SELECT coalesce($3::date, (SELECT max(order_date) FROM orders WHERE org_id = $1)) AS day
@@ -279,10 +288,12 @@ export async function answerQuestion(
   options: { from?: string; to?: string; limit: number },
 ): Promise<Answer> {
   const q: Question = QUESTIONS[question];
-  const params: unknown[] = [orgId, options.from ?? null, options.to ?? null];
+  const from = q.ignoresFrom ? null : (options.from ?? null);
+  const to = options.to ?? null;
+  const params: unknown[] = [orgId, from, to];
   if (q.usesLimit) params.push(options.limit);
   const { rows } = await db.query<Row>(q.sql, params);
-  return { question, title: q.title, currency: PKR, from: options.from ?? null, to: options.to ?? null, rows };
+  return { question, title: q.title, currency: PKR, from, to, rows };
 }
 
 // ---------------------------------------------------------------- compare designs

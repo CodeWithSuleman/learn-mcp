@@ -14,6 +14,7 @@ let omar: Connection;
 type Row = Record<string, string | number | null>;
 type Answer = {
   question: string;
+  from: string | null;
   rows: Row[];
 };
 
@@ -80,6 +81,15 @@ describe("answer_business_question", () => {
 
     const later = (await ask({ question: "price_changes", from: "2026-08-01" })).result?.structuredContent?.rows ?? [];
     expect(later.map((r) => r.product)).not.toContain("Basmati Rice 5kg");
+  });
+
+  it("inactive_customers ignores a start date, so an order just before it still counts", async () => {
+    const whole = (await ask({ question: "inactive_customers" })).result?.structuredContent;
+    const late = (await ask({ question: "inactive_customers", from: "2026-11-01" })).result?.structuredContent;
+    // Every sample customer ordered in the last 90 days, but not all in November.
+    expect(whole?.rows).toEqual([]);
+    expect(late?.rows).toEqual([]);
+    expect(late?.from).toBeNull();
   });
 
   it("answers every one of the ten questions without an error", async () => {

@@ -1,6 +1,6 @@
 # Step 05 notes: Neon Postgres as the business database
 
-Live URL: not deployed yet.
+Live URL: https://learn-mcp-step-05.codewithsuleman.workers.dev/mcp (deployed 2026-12-11, migrations 0001 to 0004 on the Neon step-05 branch)
 
 The step 04 server, copied as the Worker `learn-mcp-step-05` with its own D1 sign-in database (`learn-mcp-step-05-auth`, binding `DB`) and its own `BETTER_AUTH_SECRET`. The KV notes tools, the `note://` resources, the `summarize_notes` prompt and the listen stream were removed, along with the `NOTES` binding. Sales data in Neon Postgres replaces them.
 
@@ -314,7 +314,7 @@ Every relationship above includes `org_id` in the foreign key, so each line conn
 - `revenue_by_category` and `revenue_by_city`
 - `average_order_value`
 - `orders_per_customer`
-- `inactive_customers` (no order in the 90 days before the end of the range)
+- `inactive_customers` (no order in the 90 days before the end of the range; it uses only the end date, so an order just before a start date still counts)
 - `price_changes`
 - `products_not_sold`
 
@@ -356,3 +356,31 @@ Every relationship above includes `org_id` in the foreign key, so each line conn
 - Rate limits are kept per Worker copy.
 - Emails aren't verified.
 - The CIMD fetcher can't check the address a name resolves to.
+
+## Test results
+
+**Automated (2026-12-11):** `npm run typecheck` is clean, and `npm test` passes 14 files and 103 tests against a real Postgres (PGlite) that the test run owns.
+
+**Live server, tested on https://learn-mcp-step-05.codewithsuleman.workers.dev/mcp**, with the sample sales copied into my company on the Neon `step-05` branch:
+
+| Screenshot | Client | What it shows |
+| --- | --- | --- |
+| `claude.png` | Claude | "Explain how my sales database is organised…": Claude calls `describe_schema` and explains the five tables, their primary keys and why every key includes `org_id` (8, 10 and 13 rows shown for my company) |
+| `claude-2.png` | Claude | "Which three products brought in the most revenue between January and June 2026?": Claude calls `answer_business_question` with `top_products` and a date range: Cooking Oil 5L (PKR 1,601,060), Sella Rice 5kg and Basmati Rice 5kg |
+| `chatgpt.png` | ChatGPT | The same schema question: ChatGPT calls `describe_schema` and shows my company's counts (8 categories, 10 customers, 13 products, 196 orders, 398 order items) |
+
+## Done when
+
+_To do: **Step 05 is complete when the MCP server is deployed, my company's sales data is seeded, and I can successfully explain the schema and answer business questions using Claude and ChatGPT.**._
+
+## Practice
+
+_`Practice: 1C, 2A, 3D, 4B, 5A, 6C, 7B, 8D, 9A, 10C, 11D, 12C, 13B, 14B, 15A`._
+
+## Reflection
+
+_**What I learned:** I learned how to design a relational database, normalize data into 1NF, 2NF, and 3NF, and build secure read-only MCP tools to answer business questions.._
+
+_**What was hard and how I got past it:** Understanding database relationships, foreign keys, and migrations was challenging, but I overcame it by studying each concept step by step and testing my implementation.._
+
+_**What I will learn next on my own:** I will learn database security in more depth, especially limited database roles, Row-Level Security (RLS), and Cloudflare Hyperdrive.._
