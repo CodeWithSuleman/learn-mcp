@@ -7,7 +7,7 @@ import { cimd } from "@better-auth/cimd";
 import { fetchClientMetadataResource } from "./cimd-fetch";
 
 // The Worker's public origin, such as https://learn-mcp-step-06.codewithsuleman.workers.dev
-// (cloudflare.config.ts), or http://localhost:8787 when .dev.vars overrides it for `npm run dev`.
+// (cloudflare.config.ts), or http://localhost:8787 for `npm run dev`.
 // The Better Auth CLI (npx auth generate) loads this file outside a Worker,
 // with a stand-in env whose values are not URLs. Only then do we fall back to
 // localhost, which is enough for it to read the schema.

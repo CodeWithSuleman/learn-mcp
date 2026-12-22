@@ -20,8 +20,7 @@ export default defineConfig(async () => {
         miniflare: {
           bindings: {
             TEST_MIGRATIONS: migrations,
-            // Tests always use the deployed origin, even when your .dev.vars
-            // sets http://localhost:8787 for `npm run dev`.
+            // Tests always use the deployed origin, whatever mode they run in.
             BETTER_AUTH_URL: "https://learn-mcp-step-06.codewithsuleman.workers.dev",
             DATABASE_URL: TEST_DATABASE_URL,
           },

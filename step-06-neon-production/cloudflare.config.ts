@@ -3,7 +3,8 @@ import { bindings, defineConfig } from "cf/config";
 // generated types know what it exports.
 import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 
-export default defineConfig({
+// mode is "development" for `cf dev`, "production" for `cf build` and `cf deploy`.
+export default defineConfig(({ mode }) => ({
   worker: {
     name: "learn-mcp-step-06",
     entrypoint,
@@ -13,9 +14,11 @@ export default defineConfig({
     observability: { enabled: true },
     env: {
       // Not a secret: the Worker's public origin. Better Auth builds its issuer
-      // (/api/auth) and the MCP resource (/mcp) from it. .dev.vars sets it to
-      // http://localhost:8787 for `npm run dev`.
-      BETTER_AUTH_URL: bindings.text("https://learn-mcp-step-06.codewithsuleman.workers.dev"),
+      // (/api/auth) and the MCP resource (/mcp) from it. Chosen here, because
+      // .dev.vars only fills in secrets and doesn't override a text binding.
+      BETTER_AUTH_URL: bindings.text(
+        mode === "development" ? "http://localhost:8787" : "https://learn-mcp-step-06.codewithsuleman.workers.dev",
+      ),
 
       // Secrets. Locally they come from .dev.vars, in production from
       // `npx cf workers secrets update <NAME>`. Never write a value here.
@@ -28,11 +31,10 @@ export default defineConfig({
       // Step 06's own sign-in database: users, sessions, OAuth clients and
       // companies. Its migrations are in migrations/, the default folder of
       // `cf d1 migrations apply <database-id>` (remote unless you add --local).
-      // The ID is a placeholder until the database is created.
       DB: bindings.d1({
         name: "learn-mcp-step-06-auth",
-        id: "00000000-0000-0000-0000-000000000000",
+        id: "601d8855-de69-4718-804b-6516a2736eec",
       }),
     },
   },
-});
+}));

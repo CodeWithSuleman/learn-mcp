@@ -5,9 +5,6 @@
 # Use a different value in production: npx cf workers secrets update BETTER_AUTH_SECRET
 BETTER_AUTH_SECRET=replace-with-a-long-random-value
 
-# For `npm run dev` only. Production uses the value in cloudflare.config.ts.
-BETTER_AUTH_URL=http://localhost:8787
-
 # The business database, for `npm run dev`: the Neon *dev* branch's POOLED
 # connection string (its host has "-pooler" in it). Neon console: your
 # project, the dev branch, Connect, "Connection pooling" on.
