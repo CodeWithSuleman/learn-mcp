@@ -7,7 +7,7 @@ import { cimd } from "@better-auth/cimd";
 import { fetchClientMetadataResource } from "./cimd-fetch";
 
 // The Worker's public origin, such as https://learn-mcp-step-06.codewithsuleman.workers.dev
-// (wrangler.jsonc), or http://localhost:8787 when .dev.vars overrides it for `npm run dev`.
+// (cloudflare.config.ts), or http://localhost:8787 when .dev.vars overrides it for `npm run dev`.
 // The Better Auth CLI (npx auth generate) loads this file outside a Worker,
 // with a stand-in env whose values are not URLs. Only then do we fall back to
 // localhost, which is enough for it to read the schema.
@@ -48,7 +48,7 @@ export function buildAuthOptions(database: BetterAuthOptions["database"]) {
     baseURL: ORIGIN,
     // Signs cookies, the OAuth query on the sign-in and consent pages, and
     // encrypts the JWT signing key in the database. A secret: it comes from
-    // .dev.vars locally and from `wrangler secret put` in production.
+    // .dev.vars locally and from `cf workers secrets update` in production.
     secret: env.BETTER_AUTH_SECRET,
     // D1 is supported natively: Better Auth wraps the binding with its built-in
     // Kysely SQLite adapter. Only auth data lives here; business data lives in Neon.

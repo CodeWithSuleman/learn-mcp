@@ -3,7 +3,7 @@ import { defineConfig } from "vitest/config";
 import { TEST_DATABASE_URL } from "./test/db-url.ts";
 
 // Runs the tests inside the real Workers runtime (workerd), using the same
-// wrangler.jsonc as `npm run dev`, so the test sees exactly what we deploy.
+// cloudflare.config.ts as `npm run dev`, so the test sees exactly what we deploy.
 // Throwaway secrets for tests only (the real ones live in .dev.vars). Set
 // here, because the test runner reads required secrets from the environment.
 process.env.BETTER_AUTH_SECRET ??= "test-only-secret-not-used-anywhere-else-0123456789";
@@ -16,7 +16,7 @@ export default defineConfig(async () => {
   return {
     plugins: [
       cloudflareTest({
-        wrangler: { configPath: "./wrangler.jsonc" },
+        config: true,
         miniflare: {
           bindings: {
             TEST_MIGRATIONS: migrations,

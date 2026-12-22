@@ -2,14 +2,15 @@
   "compilerOptions": {
     "target": "es2024",
     "lib": ["es2024"],
-    "module": "es2022",
+    "module": "esnext",
+    "allowImportingTsExtensions": true,
     "moduleResolution": "bundler",
-    "types": ["./worker-configuration.d.ts", "node"],
+    "types": ["node"],
     "strict": true,
     "noEmit": true,
     "isolatedModules": true,
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["src/**/*.ts", "worker-configuration.d.ts"]
+  "include": ["src/**/*.ts", ".cloudflare/types/**/*.d.ts", "cloudflare.config.ts", "vite.config.ts"]
 }

@@ -1,7 +1,7 @@
 import { env, exports } from "cloudflare:workers";
 import { expect } from "vitest";
 
-// The deployed origin from wrangler.jsonc. Tokens are issued for ORIGIN/mcp.
+// The deployed origin from cloudflare.config.ts. Tokens are issued for ORIGIN/mcp.
 export const ORIGIN = "https://learn-mcp-step-06.codewithsuleman.workers.dev";
 export const MCP_URL = `${ORIGIN}/mcp`;
 const REDIRECT_URI = "https://claude.ai/api/mcp/auth_callback";

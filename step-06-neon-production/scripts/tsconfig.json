@@ -7,7 +7,6 @@
     "moduleResolution": "nodenext",
     "lib": ["es2024"],
     "types": ["node"],
-    "allowImportingTsExtensions": true,
     "erasableSyntaxOnly": true
   },
   "include": ["./migrate.ts", "./migrations.ts", "./seed.ts", "./seed-company.ts"]

@@ -3,8 +3,8 @@
 //
 // Your company id is the Better Auth organization id you connected with. Find
 // it in the sign-in database (D1) with your email:
-//   local (npm run dev):  npx wrangler d1 execute learn-mcp-step-06-auth --local  --command "<query>"
-//   deployed:             npx wrangler d1 execute learn-mcp-step-06-auth --remote --command "<query>"
+//   local (npm run dev):  npx cf d1 raw <database-id> --local --sql "<query>"
+//   deployed:             npx cf d1 query <database-id> --sql "<query>"
 // where <query> is:
 //   SELECT o.id, o.name FROM organization o JOIN member m ON m.organizationId = o.id
 //   JOIN "user" u ON u.id = m.userId WHERE u.email = 'you@example.com'
