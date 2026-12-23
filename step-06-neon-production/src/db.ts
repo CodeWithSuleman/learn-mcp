@@ -29,6 +29,9 @@ export class DatabaseError extends Error {
   }
 }
 
+// The connection failed while saving, so we can't know if the write was kept.
+export class UnknownOutcomeError extends DatabaseError {}
+
 // Opens a connection, runs fn with it, and always closes it again.
 //
 // The error listener matters: if Neon drops the connection (an idle
@@ -68,13 +71,31 @@ export async function withDatabase<T>(fn: (client: Client) => Promise<T>): Promi
 // mistake in our own SQL can't change data. Postgres refuses any write in
 // it. The connector role's limited rights are the wall behind this one.
 export async function withReadOnlyTransaction<T>(fn: (client: Client) => Promise<T>): Promise<T> {
+  // REPEATABLE READ: every query in the tool sees the same moment, so a total
+  // and its rows agree even if an order is added between the two queries.
+  return inTransaction("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY", fn);
+}
+
+// For tools that write: everything fn does is saved together when it returns,
+// and nothing is saved if it throws.
+//
+// READ COMMITTED on purpose: each statement sees what was saved before it
+// began. create_order waits for its lock and must then see the order the
+// previous caller just saved, to pick the next number.
+export async function withWriteTransaction<T>(fn: (client: Client) => Promise<T>): Promise<T> {
+  return inTransaction("BEGIN ISOLATION LEVEL READ COMMITTED READ WRITE", fn);
+}
+
+async function inTransaction<T>(begin: string, fn: (client: Client) => Promise<T>): Promise<T> {
   return withDatabase(async (client) => {
-    await client.query("BEGIN READ ONLY");
+    await client.query(begin);
     try {
       // For this transaction only (true), so the shared connection is not changed.
       await client.query("SELECT set_config('statement_timeout', $1, true)", [String(STATEMENT_TIMEOUT_MS)]);
       const result = await fn(client);
-      await client.query("COMMIT");
+      await client.query("COMMIT").catch((error: unknown) => {
+        throw new UnknownOutcomeError("The commit failed", { cause: error });
+      });
       return result;
     } catch (error) {
       await client.query("ROLLBACK").catch((rollbackError: unknown) => console.error("Rollback failed", rollbackError));

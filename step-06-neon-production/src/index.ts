@@ -6,21 +6,26 @@ import { requireMcpAuth } from "@better-auth/mcp";
 import { auth, MCP_RESOURCE } from "./auth";
 import { currentRole, identityOf, type Identity } from "./identity";
 import { servePage } from "./pages";
-import { withReadOnlyTransaction } from "./db";
+import { UnknownOutcomeError, withReadOnlyTransaction, withWriteTransaction } from "./db";
+import { createOrder, OrderError, todayInPakistan } from "./create-order";
+import { CursorError, listOrders, salesSummary, SUMMARY_GROUPS } from "./orders";
 import {
   answerQuestion,
   compareDesigns,
   COMPARISON_NAMES,
   COMPARISONS,
   describeSchema,
+  PKR,
   QUESTION_NAMES,
   QUESTIONS,
 } from "./sales";
 
 // Step 05 replaces the step 02 to 04 KV notes with sales data in Neon
 // Postgres (src/db.ts connects, src/sales.ts holds the fixed queries).
-// All three sales tools are read-only, take no SQL, and only ever see the
-// caller's own company, taken from the verified token.
+// Step 06 adds list_orders and get_sales_summary (src/orders.ts),
+// and create_order (src/create-order.ts), the only sales tool that writes.
+// No sales tool takes SQL, and each only ever sees the caller's own company,
+// taken from the verified token.
 
 // Tool results: small JSON values only.
 const cell = z.union([z.string(), z.number(), z.null()]);
@@ -40,6 +45,18 @@ const schemaTable = z.object({
 
 const DATE_ERROR = "dates must look like 2026-07-31 (year-month-day)";
 const LIMIT_ERROR = "limit must be a whole number from 1 to 20";
+const PAGE_LIMIT_ERROR = "limit must be a whole number from 1 to 50";
+const SUMMARY_LIMIT_ERROR = "limit must be a whole number from 1 to 24";
+
+const EMAIL_ERROR = "customerEmail must be a full email address, such as orders@example.com";
+const PRODUCT_ERROR = "product must be a product's name, 1 to 120 characters";
+const ITEMS_ERROR = "items must list 1 to 50 products, each with a quantity";
+
+const wholeNumber = (error: string, max: number) => z.number({ error }).int({ error }).min(1, { error }).max(max, { error });
+const filterText = (name: string) => {
+  const error = `${name} must be 1 to 120 characters`;
+  return z.string({ error }).trim().min(1, { error }).max(120, { error }).optional();
+};
 
 const questionList = QUESTION_NAMES.map((name) => `${name}: ${QUESTIONS[name].description}`).join("; ");
 const comparisonList = COMPARISON_NAMES.map((name) => `${name}: ${COMPARISONS[name].description}`).join("; ");
@@ -142,7 +159,7 @@ function createServer(): McpServer {
     {
       title: "Answer a sales question",
       description:
-        `Answers one of ten fixed business questions about the user's company's sales, with amounts in Pakistani rupees (PKR). Use it whenever the user asks about revenue, best sellers, customers, categories, cities, order values, price changes or slow-moving products. Pick the closest question; you cannot send SQL. Optionally narrow it to a date range (from and to, inclusive) and, for top lists, a limit. If no question fits, say so instead of guessing. The questions: ${questionList}.`,
+        `Answers one of ten fixed business questions about the user's company's sales, with amounts in Pakistani rupees (PKR). Use it whenever the user asks about revenue, best sellers, customers, categories, cities, order values, price changes or slow-moving products. For plain totals by month, product or customer use get_sales_summary instead, and for the orders themselves use list_orders. Pick the closest question; you cannot send SQL. Optionally narrow it to a date range (from and to, inclusive) and, for top lists, a limit. If no question fits, say so instead of guessing. The questions: ${questionList}.`,
       inputSchema: z
         .object({
           question: z.enum(QUESTION_NAMES, { error: `question must be one of: ${QUESTION_NAMES.join(", ")}` }),
@@ -184,6 +201,196 @@ function createServer(): McpServer {
       return {
         content: [{ type: "text", text: `${summary}\n${JSON.stringify(answer.rows, null, 2)}` }],
         structuredContent: { ...answer },
+      };
+    },
+  );
+
+  server.registerTool(
+    "list_orders",
+    {
+      title: "List orders",
+      description:
+        "Lists the user's company's orders, newest first, one page at a time: order number, date, customer (name, email, city), how many different products and units it has, and its total in Pakistani rupees (PKR). Use it when the user wants to see or find orders. Filter by date range, customer or product; filters combine. If nextCursor is not null there are more orders: to get them, call again with the SAME filters and that cursor. Don't page through everything to add up sales; use get_sales_summary for totals.",
+      inputSchema: z
+        .object({
+          from: z.iso.date({ error: DATE_ERROR }).optional().describe("First order date to include, for example 2026-01-01."),
+          to: z.iso.date({ error: DATE_ERROR }).optional().describe("Last order date to include, for example 2026-06-30."),
+          customer: filterText("customer").describe("Part of the customer's name, or their whole email address. Upper and lower case don't matter."),
+          product: filterText("product").describe("Part of a product's name. Keeps orders with that product on them; the total is still for the whole order."),
+          limit: wholeNumber(PAGE_LIMIT_ERROR, 50).default(20).describe("Orders per page, from 1 to 50. Defaults to 20."),
+          cursor: z.string().min(1).max(500).optional().describe("nextCursor from the previous page. Leave it out for the first page."),
+        })
+        .refine((v) => !v.from || !v.to || v.from <= v.to, { error: "from must be on or before to" }),
+      outputSchema: z.object({
+        currency: z.string(),
+        orders: z.array(
+          z.object({
+            orderNumber: z.string(),
+            date: z.string(),
+            customer: z.string(),
+            customerEmail: z.string(),
+            city: z.string(),
+            products: z.number(),
+            units: z.number(),
+            total: z.number(),
+          }),
+        ),
+        nextCursor: z.string().nullable(),
+      }),
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ limit, cursor, ...filters }, ctx) => {
+      const { orgId } = identityOf(ctx);
+      let page;
+      try {
+        page = await withReadOnlyTransaction((db) => listOrders(db, orgId, filters, { limit, cursor }));
+      } catch (error) {
+        if (error instanceof CursorError) return toolError(error.message);
+        return databaseError(error);
+      }
+      const summary =
+        page.orders.length === 0
+          ? "No orders found. Check the filters, or leave some out."
+          : `${page.orders.length} order(s), newest first, amounts in PKR. ${page.nextCursor ? "There are more: call again with the same filters and nextCursor." : "This is the last page."}`;
+      const result = { currency: PKR, ...page };
+      return {
+        // Not indented: a page of 50 orders should stay small.
+        content: [{ type: "text", text: `${summary}\n${JSON.stringify(page)}` }],
+        structuredContent: result,
+      };
+    },
+  );
+
+  server.registerTool(
+    "get_sales_summary",
+    {
+      title: "Get a sales summary",
+      description:
+        "Adds up the user's company's sales by month, product or customer, with amounts in Pakistani rupees (PKR). Use it when the user asks for totals, a breakdown or a trend, instead of adding up orders from list_orders. Products and customers come highest revenue first, months oldest first. It also returns the total for the whole date range, and otherRevenue for the groups it left out. Optionally narrow it to a date range (from and to, inclusive).",
+      inputSchema: z
+        .object({
+          groupBy: z.enum(SUMMARY_GROUPS, { error: `groupBy must be one of: ${SUMMARY_GROUPS.join(", ")}` }),
+          from: z.iso.date({ error: DATE_ERROR }).optional().describe("First day to include, for example 2026-01-01."),
+          to: z.iso.date({ error: DATE_ERROR }).optional().describe("Last day to include, for example 2026-06-30."),
+          limit: wholeNumber(SUMMARY_LIMIT_ERROR, 24)
+            .default(12)
+            .describe("How many rows to return, from 1 to 24. Defaults to 12. For months it keeps the most recent ones."),
+        })
+        .refine((v) => !v.from || !v.to || v.from <= v.to, { error: "from must be on or before to" }),
+      outputSchema: z.object({
+        currency: z.string(),
+        groupBy: z.enum(SUMMARY_GROUPS),
+        from: z.string().nullable(),
+        to: z.string().nullable(),
+        totalOrders: z.number(),
+        totalRevenue: z.number(),
+        rows: z.array(
+          z.object({
+            name: z.string(),
+            city: z.string().nullable(),
+            orders: z.number().nullable(),
+            units: z.number().nullable(),
+            revenue: z.number(),
+          }),
+        ),
+        moreRows: z.boolean(),
+        otherRevenue: z.number(),
+      }),
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async (options, ctx) => {
+      const { orgId } = identityOf(ctx);
+      let summary;
+      try {
+        summary = await withReadOnlyTransaction((db) => salesSummary(db, orgId, options));
+      } catch (error) {
+        return databaseError(error);
+      }
+      const text =
+        summary.rows.length === 0
+          ? "No sales found. The company may have no sales in this range, or no sales data yet."
+          : `Sales by ${summary.groupBy}: ${summary.totalOrders} order(s), ${summary.totalRevenue} PKR in total. ${
+              summary.moreRows ? `Showing ${summary.rows.length} rows; the rest add up to ${summary.otherRevenue} PKR.` : "Every row is shown."
+            }`;
+      return {
+        content: [{ type: "text", text: `${text}\n${JSON.stringify(summary.rows)}` }],
+        structuredContent: { currency: PKR, ...summary },
+      };
+    },
+  );
+
+  server.registerTool(
+    "create_order",
+    {
+      title: "Create an order",
+      description:
+        "Saves ONE new sales order for one of the user's company's existing customers. It changes real data: call it only when the user asks to create or record an order, and not to give a quote. Give the customer's email and each product's full name with a quantity; if you don't know the email, find it with list_orders, and never guess it. The server picks the order number and uses today's list price, so you can't set a price. Every call saves another order, so don't repeat a call that worked. If it returns an error, the message says what to fix. It returns the saved order with its number, prices and total in Pakistani rupees (PKR); show these to the user.",
+      // strict: an extra field such as unitPrice is refused instead of ignored,
+      // so nobody believes a price they sent was used.
+      inputSchema: z
+        .object({
+          customerEmail: z
+            .string({ error: EMAIL_ERROR })
+            .trim()
+            .max(254, { error: EMAIL_ERROR })
+            .regex(/^[^@\s]+@[^@\s]+\.[^@\s]+$/, { error: EMAIL_ERROR })
+            .describe("The customer's whole email address, exactly as list_orders shows it."),
+          date: z.iso
+            .date({ error: DATE_ERROR })
+            .refine((d) => d >= "2000-01-01", { error: "date must be 2000-01-01 or later" })
+            .optional()
+            .describe("The order date, for example 2026-12-23. Not in the future. Leave it out for today."),
+          items: z
+            .array(
+              z
+                .object({
+                  product: z
+                    .string({ error: PRODUCT_ERROR })
+                    .trim()
+                    .min(1, { error: PRODUCT_ERROR })
+                    .max(120, { error: PRODUCT_ERROR })
+                    .describe("The product's full name, for example Basmati Rice 5kg."),
+                  quantity: wholeNumber("quantity must be a whole number from 1 to 100000", 100_000).describe("How many units, from 1 to 100000."),
+                })
+                .strict(),
+              { error: ITEMS_ERROR },
+            )
+            .min(1, { error: ITEMS_ERROR })
+            .max(50, { error: ITEMS_ERROR })
+            .describe("The order's lines, from 1 to 50. List each product once."),
+        })
+        .strict(),
+      outputSchema: z.object({
+        currency: z.string(),
+        orderNumber: z.string(),
+        date: z.string(),
+        customer: z.string(),
+        customerEmail: z.string(),
+        city: z.string(),
+        items: z.array(z.object({ product: z.string(), quantity: z.number(), unitPrice: z.number(), lineTotal: z.number() })),
+        total: z.number(),
+      }),
+      // It writes, but only adds: nothing is changed or deleted. Calling it
+      // twice makes two orders, so it is not idempotent.
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    async ({ customerEmail, date, items }, ctx) => {
+      const { orgId } = identityOf(ctx);
+      let order;
+      try {
+        order = await withWriteTransaction((db) => createOrder(db, orgId, { customerEmail, date: date ?? todayInPakistan(), items }));
+      } catch (error) {
+        if (error instanceof OrderError) return toolError(`The order was not saved. ${error.message}`);
+        console.error("Creating an order failed", error);
+        if (error instanceof UnknownOutcomeError) {
+          return toolError("The connection failed while saving, so the order may or may not have been saved. Look for it with list_orders before trying again.");
+        }
+        return toolError("The order was not saved, because the sales database is temporarily unavailable. Try again in a moment.");
+      }
+      const text = `Saved order ${order.orderNumber} for ${order.customer}, dated ${order.date}: ${order.items.length} product(s), ${order.total} PKR in total.`;
+      return {
+        content: [{ type: "text", text: `${text}\n${JSON.stringify(order.items)}` }],
+        structuredContent: { currency: PKR, ...order },
       };
     },
   );
