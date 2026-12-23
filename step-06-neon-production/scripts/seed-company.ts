@@ -11,55 +11,21 @@
 //
 // Like the migration runner, it runs in Node.js with the owner's direct
 // connection string from .dev.vars, never in the Worker.
-import pg from "pg";
 import { copyDemoSales, ORG_ID } from "./seed.ts";
+import { flag, readTarget, reportFailure, stop, withClient } from "./target.ts";
 
-const TARGETS: Record<string, string> = {
-  dev: "MIGRATE_URL_DEV",
-  "step-06": "MIGRATE_URL_STEP06",
-};
-
-const args = process.argv.slice(2);
-const value = (flag: string) => {
-  const i = args.indexOf(flag);
-  return i === -1 ? undefined : args[i + 1];
-};
-const orgId = value("--org") ?? "";
-const target = value("--target") ?? "dev";
-const variable = TARGETS[target];
-
+const orgId = flag("--org") ?? "";
 if (!ORG_ID.test(orgId)) {
-  console.error("Give your company id: npm run db:seed-company -- --org <companyId>. See the top of scripts/seed-company.ts to find it.");
-  process.exit(1);
+  stop("Give your company id: npm run db:seed-company -- --org <companyId>. See the top of scripts/seed-company.ts to find it.");
 }
-if (!variable) {
-  console.error(`Unknown target "${target}". Use one of: ${Object.keys(TARGETS).join(", ")}.`);
-  process.exit(1);
-}
-try {
-  process.loadEnvFile(".dev.vars");
-} catch {
-  console.error("No .dev.vars file found. Copy .dev.vars.example to .dev.vars and fill it in.");
-  process.exit(1);
-}
-const connectionString = process.env[variable];
-if (!connectionString) {
-  console.error(`${variable} is not set in .dev.vars.`);
-  process.exit(1);
-}
+const { target, ownerUrl, host } = readTarget();
 
-const client = new pg.Client({ connectionString });
-client.on("error", (error) => console.error("Postgres connection error:", error.message));
-console.log(`Copying the demo sales into company ${orgId} on the ${target} branch (${new URL(connectionString).host}).`);
+console.log(`Copying the demo sales into company ${orgId} on the ${target} branch (${host}).`);
 try {
-  await client.connect();
-  const result = await copyDemoSales(client, orgId);
+  const result = await withClient(ownerUrl, (client) => copyDemoSales(client, orgId));
   console.log(
     `Copied ${result.categories} categories, ${result.customers} customers, ${result.products} products, ${result.orders} orders and ${result.orderItems} order lines.`,
   );
 } catch (error) {
-  console.error(error instanceof Error ? error.message : error);
-  process.exitCode = 1;
-} finally {
-  await client.end();
+  reportFailure(error);
 }

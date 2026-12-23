@@ -1,6 +1,7 @@
 import type { Client } from "pg";
 
-// The sales queries behind the three read-only tools.
+// The sales queries behind describe_schema, answer_business_question and
+// compare_designs. get_sales_summary (src/orders.ts) uses the questions too.
 //
 // Rules every query here follows:
 // - The SQL is fixed. The model picks a question from a list and may pass a
@@ -9,8 +10,10 @@ import type { Client } from "pg";
 // - $1 is always the caller's company (org_id), from the verified token.
 //   Every query on a business table filters on it, and every join matches
 //   org_id too, so no answer can mix in another company's rows.
-// - Results are small: top lists take a limit (at most 20), and every other
-//   list stops at 100 rows.
+// - Results are small: top lists take a limit (at most 24), and every other
+//   list stops at MAX_ROWS.
+
+const MAX_ROWS = 100;
 
 export const PKR = "PKR (Pakistani rupees)";
 
@@ -128,11 +131,14 @@ export const QUESTIONS = {
     title: "Revenue by month",
     description: "revenue and number of orders for each month",
     usesLimit: false,
+    // The inner query keeps the NEWEST months, the outer one puts them in order.
     sql: `${LINES}
-      SELECT to_char(date_trunc('month', order_date), 'YYYY-MM') AS month,
-             count(DISTINCT order_id)::int  AS orders,
-             round(sum(amount), 2)::float8  AS revenue
-        FROM lines GROUP BY 1 ORDER BY 1 LIMIT 100`,
+      SELECT * FROM (
+        SELECT to_char(date_trunc('month', order_date), 'YYYY-MM') AS month,
+               count(DISTINCT order_id)::int  AS orders,
+               round(sum(amount), 2)::float8  AS revenue
+          FROM lines GROUP BY 1 ORDER BY 1 DESC LIMIT ${MAX_ROWS}
+      ) newest ORDER BY month`,
   },
   top_products: {
     title: "Top products by revenue",
@@ -169,7 +175,7 @@ export const QUESTIONS = {
         JOIN categories g ON g.org_id = $1 AND g.category_id = p.category_id
        GROUP BY g.category_id, g.name
        ORDER BY revenue DESC, category
-       LIMIT 100`,
+       LIMIT ${MAX_ROWS}`,
   },
   revenue_by_city: {
     title: "Revenue by customer city",
@@ -181,7 +187,7 @@ export const QUESTIONS = {
         JOIN customers c ON c.org_id = $1 AND c.customer_id = l.customer_id
        GROUP BY c.city
        ORDER BY revenue DESC, c.city
-       LIMIT 100`,
+       LIMIT ${MAX_ROWS}`,
   },
   average_order_value: {
     title: "Average order value",
@@ -207,7 +213,7 @@ export const QUESTIONS = {
         LEFT JOIN per_customer p ON p.customer_id = c.customer_id
        WHERE c.org_id = $1
        ORDER BY orders DESC, customer
-       LIMIT 100`,
+       LIMIT ${MAX_ROWS}`,
   },
   inactive_customers: {
     title: "Customers with no order in the last 90 days",
@@ -230,7 +236,7 @@ export const QUESTIONS = {
        GROUP BY c.customer_id, c.name, c.city
       HAVING max(l.order_date) IS NULL OR max(l.order_date) < (SELECT day FROM range_end) - 90
        ORDER BY last_order NULLS FIRST, customer
-       LIMIT 100`,
+       LIMIT ${MAX_ROWS}`,
   },
   price_changes: {
     title: "Products sold at more than one price",
@@ -247,7 +253,7 @@ export const QUESTIONS = {
        GROUP BY p.product_id, p.name, p.list_price
       HAVING count(DISTINCT l.unit_price) > 1
        ORDER BY product
-       LIMIT 100`,
+       LIMIT ${MAX_ROWS}`,
   },
   products_not_sold: {
     title: "Products with no sales",
@@ -262,7 +268,7 @@ export const QUESTIONS = {
        GROUP BY p.product_id, p.name, g.name, p.list_price
       HAVING count(l.product_id) = 0
        ORDER BY product
-       LIMIT 100`,
+       LIMIT ${MAX_ROWS}`,
   },
 } as const satisfies Record<string, Question>;
 
@@ -279,6 +285,8 @@ export interface Answer {
   from: string | null;
   to: string | null;
   rows: Row[];
+  // The list reached MAX_ROWS, so there may be rows it doesn't show.
+  mayBeCutOff: boolean;
 }
 
 export async function answerQuestion(
@@ -293,7 +301,7 @@ export async function answerQuestion(
   const params: unknown[] = [orgId, from, to];
   if (q.usesLimit) params.push(options.limit);
   const { rows } = await db.query<Row>(q.sql, params);
-  return { question, title: q.title, currency: PKR, from, to, rows };
+  return { question, title: q.title, currency: PKR, from, to, rows, mayBeCutOff: rows.length >= MAX_ROWS };
 }
 
 // ---------------------------------------------------------------- compare designs

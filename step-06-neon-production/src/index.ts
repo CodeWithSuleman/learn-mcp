@@ -183,6 +183,7 @@ function createServer(): McpServer {
         from: z.string().nullable(),
         to: z.string().nullable(),
         rows: z.array(row),
+        mayBeCutOff: z.boolean(),
       }),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
@@ -198,7 +199,7 @@ function createServer(): McpServer {
       const summary =
         answer.rows.length === 0
           ? `${answer.title}${range}: nothing found. The company may have no sales in this range, or no sales data yet.`
-          : `${answer.title}${range} (${answer.rows.length} row(s), amounts in PKR).`;
+          : `${answer.title}${range} (${answer.rows.length} row(s)${answer.mayBeCutOff ? ", there may be more that are not shown" : ""}, amounts in PKR).`;
       return {
         content: [{ type: "text", text: `${summary}\n${JSON.stringify(answer.rows, null, 2)}` }],
         structuredContent: { ...answer },
@@ -323,7 +324,7 @@ function createServer(): McpServer {
     {
       title: "Create an order",
       description:
-        "Saves ONE new sales order for one of the user's company's existing customers. It changes real data: call it only when the user asks to create or record an order, and not to give a quote. Give the customer's email and each product's full name with a quantity; if you don't know the email, find it with list_orders, and never guess it. The server picks the order number and uses today's list price, so you can't set a price. Every call saves another order, so don't repeat a call that worked. If it returns an error, the message says what to fix. It returns the saved order with its number, prices and total in Pakistani rupees (PKR); show these to the user.",
+        "Saves ONE new sales order for one of the user's company's existing customers. It changes real data: call it only when the user asks to create or record an order, and not to give a quote. Give the customer's email and each product's full name with a quantity; if you don't know the email, find it with list_orders, and never guess it. The server picks the order number, the next one in this company whatever the order dates, so it can jump past the newest order in list_orders. It uses today's list price, so you can't set a price. Every call saves another order, so don't repeat a call that worked. If it returns an error, the message says what to fix. It returns the saved order with its number, prices and total in Pakistani rupees (PKR); show these to the user.",
       // strict: an extra field such as unitPrice is refused instead of ignored,
       // so nobody believes a price they sent was used.
       inputSchema: z

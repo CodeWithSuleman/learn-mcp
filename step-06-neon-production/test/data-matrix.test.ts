@@ -160,6 +160,17 @@ describe("every tool", () => {
     expect([await orders(c.alpha.orgId), await orders(c.bravo.orgId)]).toEqual([3, 2]);
   });
 
+  it("keeps two companies apart when their calls arrive at the same moment", async () => {
+    // Both companies' requests are open in one Worker together, so anything
+    // kept in its memory between requests would mix them up. (The test database
+    // is a single session, so this can't show how Hyperdrive shares connections.)
+    const ask = async (who: Companies["alpha"]) => answerText(await callTool("list_orders", {}, 1, who.accessToken));
+    const alone = { alpha: await ask(c.alpha), bravo: await ask(c.bravo) };
+    expect(alone.alpha).not.toBe(alone.bravo);
+    const together = await Promise.all(Array.from({ length: 10 }, (_, i) => ask(i % 2 === 0 ? c.alpha : c.bravo)));
+    together.forEach((answer, i) => expect(answer).toBe(i % 2 === 0 ? alone.alpha : alone.bravo));
+  });
+
   it("leaves no company behind on the connection", async () => {
     // The test database is one session, so a setting that outlived its
     // transaction would still be here, as it could be on a pooled connection.

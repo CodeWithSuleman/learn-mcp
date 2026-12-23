@@ -2,7 +2,10 @@
 
 # Signs cookies and OAuth requests, and encrypts the JWT signing key.
 # Make one with: npx auth secret   (or: openssl rand -base64 32)
-# Use a different value in production: npx cf workers secrets update BETTER_AUTH_SECRET
+# Use a different value in production. cf refuses the first deploy without it, so
+# put it in .dev.vars.deploy (git-ignored), run
+#   npx cf deploy --secrets-file .dev.vars.deploy
+# and delete that file. Don't change it later: sign-in would break.
 BETTER_AUTH_SECRET=replace-with-a-long-random-value
 
 # The Worker's own database connection is not here:

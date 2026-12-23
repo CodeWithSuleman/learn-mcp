@@ -21,8 +21,9 @@ export default defineConfig(({ mode }) => ({
       ),
 
       // A secret: signs auth cookies and tokens. Locally it comes from
-      // .dev.vars, in production from `npx cf workers secrets update
-      // BETTER_AUTH_SECRET`. Never write its value here.
+      // .dev.vars. In production it was sent with the first deploy (see
+      // .dev.vars.example), and later deploys keep it. Don't change it: it
+      // encrypts the sign-in keys in D1. Never write its value here.
       BETTER_AUTH_SECRET: bindings.secret(),
 
       // The business database: Hyperdrive in front of the Neon step-06 branch,

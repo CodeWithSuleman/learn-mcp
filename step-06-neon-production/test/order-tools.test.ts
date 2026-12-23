@@ -155,6 +155,33 @@ describe("get_sales_summary", () => {
     expect((await summaryOf({ groupBy: "month", limit: 2 })).rows.map((r) => r.name)).toEqual(["2026-10", "2026-11"]);
   });
 
+  it("by month keeps the newest months of a company with more than 100 of them", async () => {
+    const zara = await connect(await signUp("zara@orders.example"));
+    await asOwner(async (db) => {
+      await copyDemoSales(db, zara.orgId); // 2025-12 to 2026-11
+      // One order of 10 PKR in each of the 120 months before that.
+      await db.query(
+        `WITH old AS (
+           INSERT INTO orders (org_id, order_number, customer_id, order_date)
+           SELECT $1, 'OLD-' || n, (SELECT min(customer_id) FROM customers WHERE org_id = $1), DATE '2025-12-01' - n * INTERVAL '1 month'
+             FROM generate_series(1, 120) AS n
+           RETURNING order_id
+         )
+         INSERT INTO order_items (org_id, order_id, product_id, quantity, unit_price)
+         SELECT $1, order_id, (SELECT min(product_id) FROM products WHERE org_id = $1), 1, 10 FROM old`,
+        [zara.orgId],
+      );
+    });
+    const s = await summaryOf({ groupBy: "month", limit: 2 }, zara);
+    expect(s.rows.map((r) => r.name)).toEqual(["2026-10", "2026-11"]);
+    expect(sum([...s.rows.map((r) => r.revenue), s.otherRevenue])).toBe(TOTAL + 1200);
+    // The question tool stops at 100 months, and says so.
+    const answer = await callTool<{ rows: { month: string }[]; mayBeCutOff: boolean }>("answer_business_question", { question: "monthly_revenue" }, 1, zara.accessToken);
+    expect(answer.result?.structuredContent?.rows.at(-1)?.month).toBe("2026-11");
+    expect(answer.result?.structuredContent?.mayBeCutOff).toBe(true);
+    expect(message(answer)).toContain("there may be more");
+  });
+
   it("agrees with list_orders for the same customer and dates", async () => {
     const range = { from: "2026-01-01", to: "2026-06-30" };
     const top = (await summaryOf({ groupBy: "customer", limit: 1, ...range })).rows[0]!;

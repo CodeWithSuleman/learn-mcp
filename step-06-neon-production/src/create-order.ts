@@ -33,13 +33,26 @@ export function todayInPakistan(now = new Date()): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Karachi" }).format(now);
 }
 
+// First check everything, then save.
 export async function createOrder(db: Client, orgId: string, order: NewOrder): Promise<CreatedOrder> {
+  const checked = await checkOrder(db, orgId, order);
+  return saveOrder(db, orgId, order.date, checked);
+}
+
+interface CheckedOrder {
+  customer: { customer_id: number; name: string; email: string; city: string };
+  lines: { productId: number; quantity: number }[];
+}
+
+// Finds the customer and the products, or throws an OrderError that names
+// everything the caller must fix. It writes nothing.
+async function checkOrder(db: Client, orgId: string, order: NewOrder): Promise<CheckedOrder> {
   // Collect every problem before answering, so the caller can fix them all in
   // one go instead of meeting them one call at a time.
   const problems: string[] = [];
   if (order.date > todayInPakistan()) problems.push(`The date ${order.date} is in the future. Use today's date or an earlier one.`);
 
-  const customers = await db.query<{ customer_id: number; name: string; email: string; city: string }>(
+  const customers = await db.query<CheckedOrder["customer"]>(
     "SELECT customer_id, name, email, city FROM customers WHERE org_id = $1 AND email = lower($2)",
     [orgId, order.customerEmail],
   );
@@ -56,7 +69,7 @@ export async function createOrder(db: Client, orgId: string, order: NewOrder): P
     "SELECT product_id, name FROM products WHERE org_id = $1 AND lower(name) = ANY($2::text[])",
     [orgId, names],
   );
-  const lines: { productId: number; quantity: number }[] = [];
+  const lines: CheckedOrder["lines"] = [];
   const unknown: string[] = [];
   for (const item of order.items) {
     const matches = products.rows.filter((p) => p.name.toLowerCase() === item.product.toLowerCase());
@@ -81,7 +94,10 @@ export async function createOrder(db: Client, orgId: string, order: NewOrder): P
     );
   }
   if (problems.length > 0 || !customer) throw new OrderError(problems.join(" "));
+  return { customer, lines };
+}
 
+async function saveOrder(db: Client, orgId: string, orderDate: string, { customer, lines }: CheckedOrder): Promise<CreatedOrder> {
   // One order at a time per company, so two calls can't take the same number.
   // The lock ends with the transaction, which is the only kind of lock that is
   // safe on Hyperdrive's shared connections. Another company never waits.
@@ -92,7 +108,7 @@ export async function createOrder(db: Client, orgId: string, order: NewOrder): P
      SELECT $1, 'SO-' || (coalesce(max(substring(order_number FROM '^SO-([0-9]{1,9})$')::bigint), 1000) + 1), $2::int, $3::date
        FROM orders WHERE org_id = $1
      RETURNING order_id, order_number AS "orderNumber", order_date::text AS date`,
-    [orgId, customer.customer_id, order.date],
+    [orgId, customer.customer_id, orderDate],
   );
   const { order_id, orderNumber, date } = inserted.rows[0]!;
 
