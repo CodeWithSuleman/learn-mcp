@@ -85,7 +85,18 @@ Tested on 2026-12-23 on the live server, signed in with one account in both apps
 | ChatGPT | Total sales and the top 3 customers | Matched the expected totals: 197 orders and PKR 9,294,615 | none |
 | ChatGPT | Create an order: 5 Cooking Oil 5L | SO-1198, PKR 14,450 | `chatgpt-2.png` |
 
-A read-only check in Neon afterwards found both new orders with these totals, and 198 orders and PKR 9,309,065 in my company.
+After the redeploy with the fixes, I asked Claude to call the four tools that were not tested yet. All four worked (`claude-3.png`):
+
+| Tool | Result |
+| --- | --- |
+| `list_company_members` | One member: me, as admin |
+| `describe_schema` | 8 categories, 10 customers, 13 products, 198 orders, 401 order items |
+| `answer_business_question`, revenue by city | Multan first with PKR 1,429,575; the ten cities add up to PKR 9,309,065 |
+| `compare_designs`, customer cities | One difference: Al-Madina Store is in Lahore and Rawalpindi in the spreadsheet, but only in Rawalpindi in the new design |
+
+Claude noticed one order more than before: SO-1198, which I created in ChatGPT.
+
+A read-only check in Neon after the first tests found both new orders with these totals, and 198 orders and PKR 9,309,065 in my company.
 
 Claude wondered why the number jumped from SO-1191 to SO-1197. SO-1192 to SO-1196 exist, but have earlier dates, so they are not at the top of the list. The `create_order` description now explains this.
 
@@ -128,10 +139,6 @@ On 2026-12-23 Claude ran the tests, went through the submission checklist and gr
 - **Silent limits:** `answer_business_question` now says when a list may be cut off at 100 rows.
 - **A new isolation test:** two companies call at the same moment. It caught a planted bug that kept the company in the Worker's memory.
 - **Clearer code:** the four database scripts share `scripts/target.ts`, and `create_order` is split into a check and a save.
-
-## Done when
-
-_To write: how I know this step is finished._
 
 ## Practice
 
