@@ -5,14 +5,13 @@
 # Use a different value in production: npx cf workers secrets update BETTER_AUTH_SECRET
 BETTER_AUTH_SECRET=replace-with-a-long-random-value
 
-# The business database, for `npm run dev`: the Neon *dev* branch's POOLED
-# connection string (its host has "-pooler" in it). Neon console: your
-# project, the dev branch, Connect, "Connection pooling" on.
-# In production: npx cf workers secrets update DATABASE_URL (the step-06 branch's pooled string).
-DATABASE_URL=postgresql://user:password@ep-example-pooler.region.aws.neon.tech/neondb?sslmode=verify-full
+# The Worker's own database connection is not here:
+# - for `npm run dev` it is in .env, written by `npm run db:connector-password`;
+# - in production it is in Hyperdrive.
 
-# For `npm run db:migrate` only (Node.js, never the Worker): DIRECT
-# connection strings ("Connection pooling" off, no "-pooler" in the host).
+# For the database scripts only (Node.js, never the Worker): the OWNER role's
+# DIRECT connection strings ("Connection pooling" off, no "-pooler" in the host).
+# The step-06-dev branch:
 MIGRATE_URL_DEV=postgresql://user:password@ep-example.region.aws.neon.tech/neondb?sslmode=verify-full
-# Only needed for: npm run db:migrate -- --target step-06
+# The step-06 branch (production), only used with --target step-06:
 MIGRATE_URL_STEP06=postgresql://user:password@ep-example.region.aws.neon.tech/neondb?sslmode=verify-full

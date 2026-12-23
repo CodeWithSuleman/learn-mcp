@@ -1,9 +1,9 @@
-// npm run db:migrate                     applies db/migrations/ to the dev branch
+// npm run db:migrate                     applies db/migrations/ to the step-06-dev branch
 // npm run db:migrate -- --target step-06 applies them to the step-06 branch
 //
 // Runs in Node.js on your computer, never in the Worker. It reads the Neon
 // connection strings from .dev.vars (git-ignored):
-// - MIGRATE_URL_DEV:    the dev branch, direct (unpooled) connection string
+// - MIGRATE_URL_DEV:    the step-06-dev branch, direct (unpooled) connection string
 // - MIGRATE_URL_STEP06: the step-06 branch, direct connection string
 // Direct, because the runner holds a session lock while it works, and a
 // pooled connection may hand each statement to a different session.

@@ -1,5 +1,5 @@
 {
-  // Type-checks the migration runner, which runs in Node.js (node runs .ts
+  // Type-checks the database scripts, which run in Node.js (node runs .ts
   // files directly), not in the Worker.
   "extends": "../tsconfig.json",
   "compilerOptions": {
@@ -9,5 +9,5 @@
     "types": ["node"],
     "erasableSyntaxOnly": true
   },
-  "include": ["./migrate.ts", "./migrations.ts", "./seed.ts", "./seed-company.ts"]
+  "include": ["./migrate.ts", "./migrations.ts", "./seed.ts", "./seed-company.ts", "./connector-password.ts", "./create-hyperdrive.ts"]
 }

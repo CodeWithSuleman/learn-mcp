@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { withDatabase } from "../src/db";
+import { asOwner } from "./owner";
 import { copyDemoSales, DEMO_ORG } from "../scripts/seed.ts";
 
 // The normalization migrations (0002 to 0004) on the test run's own Postgres.
@@ -7,13 +7,13 @@ import { copyDemoSales, DEMO_ORG } from "../scripts/seed.ts";
 // which uses a company id no other test reads.
 
 type Row = Record<string, unknown>;
-const q = (sql: string, params?: unknown[]) => withDatabase(async (c) => (await c.query(sql, params)).rows as Row[]);
+const q = (sql: string, params?: unknown[]) => asOwner(async (c) => (await c.query(sql, params)).rows as Row[]);
 const one = async (sql: string, params?: unknown[]) => (await q(sql, params))[0] ?? {};
 
 // Runs fn in a transaction that is always rolled back, and returns the error
 // message if fn failed.
 async function failureOf(fn: (run: (sql: string, params?: unknown[]) => Promise<unknown>) => Promise<unknown>) {
-  return withDatabase(async (client) => {
+  return asOwner(async (client) => {
     await client.query("BEGIN");
     try {
       await fn((sql, params) => client.query(sql, params));
@@ -137,7 +137,7 @@ describe("3NF: the final tables, in the demo company", () => {
   });
 
   it("fixes the delete anomaly: deleting a customer's only order keeps the customer and the product", async () => {
-    const after = await withDatabase(async (c) => {
+    const after = await asOwner(async (c) => {
       await c.query("BEGIN");
       try {
         await c.query(
@@ -229,7 +229,7 @@ describe("the seed script (scripts/seed.ts)", () => {
   const MINE = "org_test_seed_target";
 
   it("copies the demo company into an empty company, with every row pointing only inside it", async () => {
-    const result = await withDatabase((c) => copyDemoSales(c, MINE));
+    const result = await asOwner((c) => copyDemoSales(c, MINE));
     expect(result).toEqual({ categories: 8, customers: 10, products: 13, orders: 196, orderItems: 398 });
 
     // Same revenue, and no row of the copy points at a demo row: the joins
@@ -250,12 +250,12 @@ describe("the seed script (scripts/seed.ts)", () => {
   });
 
   it("refuses to copy into a company that already has data, and changes nothing", async () => {
-    await expect(withDatabase((c) => copyDemoSales(c, MINE))).rejects.toThrow(/already has rows in categories/);
+    await expect(asOwner((c) => copyDemoSales(c, MINE))).rejects.toThrow(/already has rows in categories/);
     expect(await one("SELECT count(*)::int AS n FROM orders WHERE org_id = $1", [MINE])).toEqual({ n: 196 });
   });
 
   it("refuses the demo company itself and anything that isn't a company id", async () => {
-    await expect(withDatabase((c) => copyDemoSales(c, DEMO_ORG))).rejects.toThrow(/demo company itself/);
-    await expect(withDatabase((c) => copyDemoSales(c, "x'; DROP TABLE orders; --"))).rejects.toThrow(/does not look like a company id/);
+    await expect(asOwner((c) => copyDemoSales(c, DEMO_ORG))).rejects.toThrow(/demo company itself/);
+    await expect(asOwner((c) => copyDemoSales(c, "x'; DROP TABLE orders; --"))).rejects.toThrow(/does not look like a company id/);
   });
 });

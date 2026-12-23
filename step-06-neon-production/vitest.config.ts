@@ -7,8 +7,8 @@ import { TEST_DATABASE_URL } from "./test/db-url.ts";
 // Throwaway secrets for tests only (the real ones live in .dev.vars). Set
 // here, because the test runner reads required secrets from the environment.
 process.env.BETTER_AUTH_SECRET ??= "test-only-secret-not-used-anywhere-else-0123456789";
-// Always the test run's own PGlite, never a Neon URL from your shell or .dev.vars.
-process.env.DATABASE_URL = TEST_DATABASE_URL;
+// Always the test run's own PGlite, never a Neon URL from your shell or .env.
+process.env.CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE = TEST_DATABASE_URL;
 
 export default defineConfig(async () => {
   // The auth migrations, applied to the test's own local D1 in test/setup.ts.
@@ -22,7 +22,6 @@ export default defineConfig(async () => {
             TEST_MIGRATIONS: migrations,
             // Tests always use the deployed origin, whatever mode they run in.
             BETTER_AUTH_URL: "https://learn-mcp-step-06.codewithsuleman.workers.dev",
-            DATABASE_URL: TEST_DATABASE_URL,
           },
         },
       }),

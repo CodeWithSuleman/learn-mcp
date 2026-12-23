@@ -20,13 +20,17 @@ export default defineConfig(({ mode }) => ({
         mode === "development" ? "http://localhost:8787" : "https://learn-mcp-step-06.codewithsuleman.workers.dev",
       ),
 
-      // Secrets. Locally they come from .dev.vars, in production from
-      // `npx cf workers secrets update <NAME>`. Never write a value here.
-      // - BETTER_AUTH_SECRET: signs auth cookies and tokens.
-      // - DATABASE_URL: the Neon connection string (pooled) for the business
-      //   database, until a Hyperdrive binding replaces it later in this step.
+      // A secret: signs auth cookies and tokens. Locally it comes from
+      // .dev.vars, in production from `npx cf workers secrets update
+      // BETTER_AUTH_SECRET`. Never write its value here.
       BETTER_AUTH_SECRET: bindings.secret(),
-      DATABASE_URL: bindings.secret(),
+
+      // The business database: Hyperdrive in front of the Neon step-06 branch,
+      // signed in as the connector role, with query caching off. Hyperdrive
+      // holds the password, so the Worker has no database secret of its own.
+      // For `npm run dev` the connection string comes from .env (the Neon
+      // step-06-dev branch), never from this file.
+      HYPERDRIVE: bindings.hyperdrive({ id: "91dfde98549b412fa5bb324f1904d1a7" }),
 
       // Step 06's own sign-in database: users, sessions, OAuth clients and
       // companies. Its migrations are in migrations/, the default folder of

@@ -5,10 +5,14 @@ import { Client } from "pg";
 //
 // One Client per request, closed when the request is done. A Worker may not
 // keep anything in memory between requests (the next one may run in another
-// copy), so there is no pool here. Neon's pooled connection string puts a
-// pooler (PgBouncer) in front of Postgres, which makes these short
-// connections cheap. Step 06 swaps DATABASE_URL for Hyperdrive, which keeps
-// warm connections for us; the code below stays the same.
+// copy), so there is no pool here. Hyperdrive is the pool: it keeps open
+// connections to Neon and lends one to each transaction, so this short
+// connection only goes as far as Hyperdrive. It signs in to Neon as the
+// connector role, which can't change the schema.
+//
+// Hyperdrive hands the same connection to the next request, perhaps another
+// company's. So any setting must be made inside a transaction, for that
+// transaction only: set_config(name, value, true).
 
 // How long one SQL statement may run before Postgres cancels it, and how long
 // we wait to connect. Tools must answer quickly, and a stuck query must not
@@ -34,12 +38,14 @@ export class DatabaseError extends Error {
 // the query that was running fails normally, so the tool can answer.
 export async function withDatabase<T>(fn: (client: Client) => Promise<T>): Promise<T> {
   const client = new Client({
-    connectionString: env.DATABASE_URL,
-    statement_timeout: STATEMENT_TIMEOUT_MS,
+    connectionString: env.HYPERDRIVE.connectionString,
     connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
   });
+  // Once we close the connection ourselves, a "socket closed" event is
+  // expected (Hyperdrive's end hangs up first), so it isn't logged as an error.
+  let closing = false;
   client.on("error", (error) => {
-    console.error("Postgres connection error", error);
+    if (!closing) console.error("Postgres connection error", error);
   });
 
   try {
@@ -52,19 +58,21 @@ export async function withDatabase<T>(fn: (client: Client) => Promise<T>): Promi
   try {
     return await fn(client);
   } finally {
-    // Close even when fn failed, so no connection is left open on Neon.
+    // Close even when fn failed, so no connection is left open.
+    closing = true;
     await client.end().catch((error: unknown) => console.error("Closing the Postgres connection failed", error));
   }
 }
 
 // For read-only tools: runs fn inside a READ ONLY transaction, so even a
 // mistake in our own SQL can't change data. Postgres refuses any write in
-// it. (Step 05's Worker still connects as the owner role; step 06 adds a
-// limited role, and row-level security, as the real walls.)
+// it. The connector role's limited rights are the wall behind this one.
 export async function withReadOnlyTransaction<T>(fn: (client: Client) => Promise<T>): Promise<T> {
   return withDatabase(async (client) => {
     await client.query("BEGIN READ ONLY");
     try {
+      // For this transaction only (true), so the shared connection is not changed.
+      await client.query("SELECT set_config('statement_timeout', $1, true)", [String(STATEMENT_TIMEOUT_MS)]);
       const result = await fn(client);
       await client.query("COMMIT");
       return result;

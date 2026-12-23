@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { withDatabase } from "../src/db";
+import { asOwner } from "./owner";
 import { copyDemoSales } from "../scripts/seed.ts";
 import { connect, signUp, type Connection } from "./auth";
 import { callTool, type ToolCallResponse } from "./mcp";
@@ -21,7 +21,7 @@ type Answer = {
 beforeAll(async () => {
   sana = await connect(await signUp("sana@stockroom-tools.example"));
   omar = await connect(await signUp("omar@other-company.example"));
-  await withDatabase((db) => copyDemoSales(db, sana.orgId));
+  await asOwner((db) => copyDemoSales(db, sana.orgId));
 });
 
 const ask = (args: Record<string, unknown>, who = () => sana) =>
@@ -34,7 +34,7 @@ function message(response: ToolCallResponse) {
   return response.error?.message ?? response.result?.content[0]?.text ?? "";
 }
 const ordersIn = async (orgId: string) =>
-  withDatabase(async (db) => (await db.query<{ n: number }>("SELECT count(*)::int AS n FROM orders WHERE org_id = $1", [orgId])).rows[0]?.n);
+  asOwner(async (db) => (await db.query<{ n: number }>("SELECT count(*)::int AS n FROM orders WHERE org_id = $1", [orgId])).rows[0]?.n);
 
 describe("describe_schema", () => {
   it("lists the five tables with columns, keys and the caller's own row counts", async () => {

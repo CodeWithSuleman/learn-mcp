@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { withDatabase } from "../src/db";
+import { asOwner } from "./owner";
 
 // staging.flat_sales is the old spreadsheet, loaded by 0001_flat_sales.sql.
 // These tests pin down the problems it was built to show, so the normalized
@@ -8,7 +8,7 @@ import { withDatabase } from "../src/db";
 // stays the same for every other test.
 
 async function inRolledBackTransaction<T>(fn: (q: (sql: string, params?: unknown[]) => Promise<Record<string, unknown>[]>) => Promise<T>) {
-  return withDatabase(async (client) => {
+  return asOwner(async (client) => {
     await client.query("BEGIN");
     try {
       return await fn(async (sql, params) => (await client.query(sql, params)).rows);
@@ -20,7 +20,7 @@ async function inRolledBackTransaction<T>(fn: (q: (sql: string, params?: unknown
 
 describe("staging.flat_sales, the old spreadsheet", () => {
   it("holds a year of order lines, from December 2025 to November 2026", async () => {
-    const [row] = await withDatabase(async (c) =>
+    const [row] = await asOwner(async (c) =>
       (
         await c.query(
           `SELECT count(*)::int AS lines, count(DISTINCT order_number)::int AS orders,
@@ -36,14 +36,14 @@ describe("staging.flat_sales, the old spreadsheet", () => {
   });
 
   it("breaks 1NF: some cells hold several products", async () => {
-    const rows = await withDatabase(async (c) =>
+    const rows = await asOwner(async (c) =>
       (await c.query("SELECT product_name FROM staging.flat_sales WHERE product_name LIKE '%,%'")).rows,
     );
     expect(rows.length).toBe(4);
   });
 
   it("update anomaly: one customer has two cities and another has two emails", async () => {
-    const rows = await withDatabase(async (c) =>
+    const rows = await asOwner(async (c) =>
       (
         await c.query(
           `SELECT customer_name,

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { withDatabase, withReadOnlyTransaction } from "../src/db";
+import { asOwner } from "./owner";
 import { applyMigrations, checksum, type Migration } from "../scripts/migrations.ts";
 
 // These run in the Workers runtime and talk to the test run's own Postgres
@@ -32,7 +33,7 @@ describe("the pg connection (src/db.ts)", () => {
   });
 
   it("has the schema_migrations table that npm run db:migrate records into", async () => {
-    const columns = await withDatabase(async (client) =>
+    const columns = await asOwner(async (client) =>
       (
         await client.query<{ column_name: string }>(
           `SELECT column_name FROM information_schema.columns
@@ -63,10 +64,10 @@ describe("the migration runner (scripts/migrations.ts)", () => {
   };
 
   it("applies files in number order, whatever order they are given in, and records each one", async () => {
-    const result = await withDatabase((client) => applyMigrations(client, [second, first], TABLE));
+    const result = await asOwner((client) => applyMigrations(client, [second, first], TABLE));
     expect(result).toEqual({ applied: ["0001_customers.sql", "0002_orders.sql"], skipped: [] });
 
-    const rows = await withDatabase(async (client) => (await client.query(`SELECT filename, checksum FROM ${TABLE} ORDER BY filename`)).rows);
+    const rows = await asOwner(async (client) => (await client.query(`SELECT filename, checksum FROM ${TABLE} ORDER BY filename`)).rows);
     expect(rows).toEqual([
       { filename: first.name, checksum: await checksum(first.sql) },
       { filename: second.name, checksum: await checksum(second.sql) },
@@ -74,13 +75,13 @@ describe("the migration runner (scripts/migrations.ts)", () => {
   });
 
   it("skips files that already ran", async () => {
-    const result = await withDatabase((client) => applyMigrations(client, [first, second], TABLE));
+    const result = await asOwner((client) => applyMigrations(client, [first, second], TABLE));
     expect(result).toEqual({ applied: [], skipped: ["0001_customers.sql", "0002_orders.sql"] });
   });
 
   it("refuses to run when a file that already ran was edited", async () => {
     const edited = { ...first, sql: `${first.sql}\n-- edited later` };
-    await expect(withDatabase((client) => applyMigrations(client, [edited, second], TABLE))).rejects.toThrow(
+    await expect(asOwner((client) => applyMigrations(client, [edited, second], TABLE))).rejects.toThrow(
       /0001_customers\.sql was changed after it ran/,
     );
   });
@@ -90,10 +91,10 @@ describe("the migration runner (scripts/migrations.ts)", () => {
       name: "0003_broken.sql",
       sql: "CREATE TABLE runner_half_done (id integer); SELECT * FROM no_such_table;",
     };
-    await expect(withDatabase((client) => applyMigrations(client, [first, second, broken], TABLE))).rejects.toThrow(
+    await expect(asOwner((client) => applyMigrations(client, [first, second, broken], TABLE))).rejects.toThrow(
       /0003_broken\.sql failed and was rolled back/,
     );
-    const state = await withDatabase(async (client) => ({
+    const state = await asOwner(async (client) => ({
       recorded: (await client.query(`SELECT 1 FROM ${TABLE} WHERE filename = '0003_broken.sql'`)).rows.length,
       table: (await client.query("SELECT to_regclass('runner_half_done') AS t")).rows[0]?.t,
     }));
@@ -101,16 +102,16 @@ describe("the migration runner (scripts/migrations.ts)", () => {
   });
 
   it("rejects a file name that is not a numbered migration", async () => {
-    await expect(withDatabase((client) => applyMigrations(client, [{ name: "add-orders.sql", sql: "" }], TABLE))).rejects.toThrow(
+    await expect(asOwner((client) => applyMigrations(client, [{ name: "add-orders.sql", sql: "" }], TABLE))).rejects.toThrow(
       /is not a migration name/,
     );
   });
 
   it("created real keys: the foreign key refuses an order for a customer that doesn't exist", async () => {
-    await withDatabase((client) => client.query("INSERT INTO runner_customers VALUES (1, 'Karachi Foods')"));
-    await withDatabase((client) => client.query("INSERT INTO runner_orders VALUES (100, 1)"));
-    await expect(withDatabase((client) => client.query("INSERT INTO runner_orders VALUES (101, 999)"))).rejects.toThrow(/foreign key/);
-    await expect(withDatabase((client) => client.query("INSERT INTO runner_customers VALUES (1, 'Duplicate')"))).rejects.toThrow(
+    await asOwner((client) => client.query("INSERT INTO runner_customers VALUES (1, 'Karachi Foods')"));
+    await asOwner((client) => client.query("INSERT INTO runner_orders VALUES (100, 1)"));
+    await expect(asOwner((client) => client.query("INSERT INTO runner_orders VALUES (101, 999)"))).rejects.toThrow(/foreign key/);
+    await expect(asOwner((client) => client.query("INSERT INTO runner_customers VALUES (1, 'Duplicate')"))).rejects.toThrow(
       /duplicate key/,
     );
   });

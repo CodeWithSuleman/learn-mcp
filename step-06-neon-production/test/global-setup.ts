@@ -36,6 +36,12 @@ export async function setup() {
   await client.connect();
   try {
     await applyMigrations(client, migrations);
+    // From here on, act as the connector role, like the deployed Worker.
+    // PGlite ignores the user name in a connection string and always signs in
+    // as its superuser, which skips every permission check and policy. But all
+    // its connections share one session, so this SET ROLE holds for the whole
+    // run. test/owner.ts switches back for a moment when a test needs it.
+    await client.query("SET ROLE stockroom_connector");
   } finally {
     await client.end();
   }
