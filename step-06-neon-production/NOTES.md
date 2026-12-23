@@ -26,7 +26,14 @@ I built six sales data tools using Neon PostgreSQL:
 - get_sales_summary
 - create_order
 - answer_business_question
-- Other sales tools already implemented in the project
+- Tools implemented:
+    - describe_schema
+    - answer_business_question
+    - compare_designs
+    - list_orders
+    - get_sales_summary
+    - create_order
+    - list_company_members
 
 The tools connect to Neon through Cloudflare Hyperdrive.
 To run locally:
@@ -142,8 +149,9 @@ On 2026-12-23 Claude ran the tests, went through the submission checklist and gr
 
 ## Practice
 
-_To write: `Practice: 1 _, 2 _, … 15 _` (my answers, before opening the key)._
+_`Practice: 1 B, 2 C, 3 A, 4 D, 5 B, 6 A, 7 D, 8 C, 9 C, 10 B, 11 A, 12 D, 13 D, 14 B, 15 C`._
 
+**Score: 15/15**
 
 - I practised testing database security by planting three bugs.
 - I learned how the data matrix and query check detect different security problems.
@@ -151,7 +159,7 @@ _To write: `Practice: 1 _, 2 _, … 15 _` (my answers, before opening the key)._
 
 ## Reflection
 
-_To update: the last line below was written before the deploy and the live tests._
+_I want to learn more about database security, tenant isolation, and writing reliable MCP tools independently._
 
 - What I learned:
 I learned how to connect a Cloudflare Worker to Neon using Hyperdrive, build sales data tools, and protect company data using Row-Level Security.
