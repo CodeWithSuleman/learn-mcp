@@ -6,7 +6,9 @@ import { requireMcpAuth } from "@better-auth/mcp";
 import { auth, MCP_RESOURCE } from "./auth";
 import { currentRole, identityOf, type Identity } from "./identity";
 import { servePage } from "./pages";
-import { UnknownOutcomeError, withReadOnlyTransaction, withWriteTransaction } from "./db";
+import { UnknownOutcomeError } from "./db";
+import { logFailure } from "./log";
+import { forTenant } from "./tenant";
 import { createOrder, OrderError, todayInPakistan } from "./create-order";
 import { CursorError, listOrders, salesSummary, SUMMARY_GROUPS } from "./orders";
 import {
@@ -25,7 +27,8 @@ import {
 // Step 06 adds list_orders and get_sales_summary (src/orders.ts),
 // and create_order (src/create-order.ts), the only sales tool that writes.
 // No sales tool takes SQL, and each only ever sees the caller's own company,
-// taken from the verified token.
+// taken from the verified token: forTenant (src/tenant.ts) sets it for the
+// row-level security policies, and every query filters on it as well.
 
 // Tool results: small JSON values only.
 const cell = z.union([z.string(), z.number(), z.null()]);
@@ -61,10 +64,10 @@ const filterText = (name: string) => {
 const questionList = QUESTION_NAMES.map((name) => `${name}: ${QUESTIONS[name].description}`).join("; ");
 const comparisonList = COMPARISON_NAMES.map((name) => `${name}: ${COMPARISONS[name].description}`).join("; ");
 
-// A database failure the model can act on. Details were logged in src/db.ts
-// or here, and never reach the model.
-function databaseError(error: unknown) {
-  console.error("Sales query failed", error);
+// A database failure the model can act on. The log gets the tool, the company
+// and the error code, never a row (src/log.ts). The model gets none of it.
+function databaseError(tool: string, ctx: Parameters<typeof identityOf>[0], error: unknown) {
+  logFailure(`${tool} failed`, error, identityOf(ctx).orgId);
   return toolError("The sales database is temporarily unavailable. Try again in a moment.");
 }
 
@@ -118,7 +121,7 @@ function createServer(): McpServer {
       try {
         members = await listCompanyMembers(orgId);
       } catch (error) {
-        console.error("D1 member list failed", error);
+        logFailure("list_company_members failed", error, orgId);
         return toolError("The member list is temporarily unavailable. Try again in a moment.");
       }
       return {
@@ -139,12 +142,11 @@ function createServer(): McpServer {
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async (_args, ctx) => {
-      const { orgId } = identityOf(ctx);
       let tables;
       try {
-        tables = await withReadOnlyTransaction((db) => describeSchema(db, orgId));
+        tables = await forTenant(ctx, (db, orgId) => describeSchema(db, orgId));
       } catch (error) {
-        return databaseError(error);
+        return databaseError("describe_schema", ctx, error);
       }
       const summary = tables.map((t) => `${t.name} (${t.rowsInYourCompany} rows): ${t.primaryKey}`).join("\n");
       return {
@@ -185,12 +187,11 @@ function createServer(): McpServer {
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async ({ question, from, to, limit }, ctx) => {
-      const { orgId } = identityOf(ctx);
       let answer;
       try {
-        answer = await withReadOnlyTransaction((db) => answerQuestion(db, orgId, question, { from, to, limit }));
+        answer = await forTenant(ctx, (db, orgId) => answerQuestion(db, orgId, question, { from, to, limit }));
       } catch (error) {
-        return databaseError(error);
+        return databaseError("answer_business_question", ctx, error);
       }
       // The range actually applied (inactive_customers ignores a start date).
       const range = answer.from || answer.to ? ` from ${answer.from ?? "the start"} to ${answer.to ?? "the latest order"}` : "";
@@ -240,13 +241,12 @@ function createServer(): McpServer {
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async ({ limit, cursor, ...filters }, ctx) => {
-      const { orgId } = identityOf(ctx);
       let page;
       try {
-        page = await withReadOnlyTransaction((db) => listOrders(db, orgId, filters, { limit, cursor }));
+        page = await forTenant(ctx, (db, orgId) => listOrders(db, orgId, filters, { limit, cursor }));
       } catch (error) {
         if (error instanceof CursorError) return toolError(error.message);
-        return databaseError(error);
+        return databaseError("list_orders", ctx, error);
       }
       const summary =
         page.orders.length === 0
@@ -299,12 +299,11 @@ function createServer(): McpServer {
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async (options, ctx) => {
-      const { orgId } = identityOf(ctx);
       let summary;
       try {
-        summary = await withReadOnlyTransaction((db) => salesSummary(db, orgId, options));
+        summary = await forTenant(ctx, (db, orgId) => salesSummary(db, orgId, options));
       } catch (error) {
-        return databaseError(error);
+        return databaseError("get_sales_summary", ctx, error);
       }
       const text =
         summary.rows.length === 0
@@ -375,13 +374,16 @@ function createServer(): McpServer {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
     async ({ customerEmail, date, items }, ctx) => {
-      const { orgId } = identityOf(ctx);
       let order;
       try {
-        order = await withWriteTransaction((db) => createOrder(db, orgId, { customerEmail, date: date ?? todayInPakistan(), items }));
+        order = await forTenant(
+          ctx,
+          (db, orgId) => createOrder(db, orgId, { customerEmail, date: date ?? todayInPakistan(), items }),
+          { write: true },
+        );
       } catch (error) {
         if (error instanceof OrderError) return toolError(`The order was not saved. ${error.message}`);
-        console.error("Creating an order failed", error);
+        logFailure("create_order failed", error, identityOf(ctx).orgId);
         if (error instanceof UnknownOutcomeError) {
           return toolError("The connection failed while saving, so the order may or may not have been saved. Look for it with list_orders before trying again.");
         }
@@ -418,12 +420,11 @@ function createServer(): McpServer {
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async ({ question }, ctx) => {
-      const { orgId } = identityOf(ctx);
       let result;
       try {
-        result = await withReadOnlyTransaction((db) => compareDesigns(db, orgId, question));
+        result = await forTenant(ctx, (db, orgId) => compareDesigns(db, orgId, question));
       } catch (error) {
-        return databaseError(error);
+        return databaseError("compare_designs", ctx, error);
       }
       if (!result) {
         return toolError(

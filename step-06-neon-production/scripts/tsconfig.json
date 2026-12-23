@@ -9,5 +9,5 @@
     "types": ["node"],
     "erasableSyntaxOnly": true
   },
-  "include": ["./migrate.ts", "./migrations.ts", "./seed.ts", "./seed-company.ts", "./connector-password.ts", "./create-hyperdrive.ts"]
+  "include": ["./migrate.ts", "./migrations.ts", "./seed.ts", "./seed-company.ts", "./connector-password.ts", "./create-hyperdrive.ts", "./role-checks.ts", "./check-roles.ts"]
 }

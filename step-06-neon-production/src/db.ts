@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import { Client } from "pg";
+import { logFailure } from "./log";
 
 // The business database: Neon Postgres, reached with node-postgres (pg).
 //
@@ -21,7 +22,7 @@ const STATEMENT_TIMEOUT_MS = 5_000;
 const CONNECT_TIMEOUT_MS = 5_000;
 
 // A database failure a tool can turn into a clear, recoverable message. The
-// details (which may name hosts or SQL) go to the log, never to the model.
+// cause goes to the log without any row data (src/log.ts), never to the model.
 export class DatabaseError extends Error {
   constructor(message: string, options?: { cause?: unknown }) {
     super(message, options);
@@ -48,13 +49,13 @@ export async function withDatabase<T>(fn: (client: Client) => Promise<T>): Promi
   // expected (Hyperdrive's end hangs up first), so it isn't logged as an error.
   let closing = false;
   client.on("error", (error) => {
-    if (!closing) console.error("Postgres connection error", error);
+    if (!closing) logFailure("Postgres connection error", error);
   });
 
   try {
     await client.connect();
   } catch (error) {
-    console.error("Could not connect to Postgres", error);
+    logFailure("Could not connect to Postgres", error);
     throw new DatabaseError("Could not connect to the database", { cause: error });
   }
 
@@ -63,32 +64,31 @@ export async function withDatabase<T>(fn: (client: Client) => Promise<T>): Promi
   } finally {
     // Close even when fn failed, so no connection is left open.
     closing = true;
-    await client.end().catch((error: unknown) => console.error("Closing the Postgres connection failed", error));
+    await client.end().catch((error: unknown) => logFailure("Closing the Postgres connection failed", error));
   }
 }
 
-// For read-only tools: runs fn inside a READ ONLY transaction, so even a
-// mistake in our own SQL can't change data. Postgres refuses any write in
-// it. The connector role's limited rights are the wall behind this one.
-export async function withReadOnlyTransaction<T>(fn: (client: Client) => Promise<T>): Promise<T> {
-  // REPEATABLE READ: every query in the tool sees the same moment, so a total
-  // and its rows agree even if an order is added between the two queries.
-  return inTransaction("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY", fn);
-}
+// How each kind of transaction starts.
+const BEGIN = {
+  // For read-only tools. READ ONLY: Postgres refuses any write, so even a
+  // mistake in our own SQL can't change data. REPEATABLE READ: every query in
+  // the tool sees the same moment, so a total and its rows agree even if an
+  // order is added between the two queries.
+  read: "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
+  // For tools that write. READ COMMITTED on purpose: each statement sees what
+  // was saved before it began. create_order waits for its lock and must then
+  // see the order the previous caller just saved, to pick the next number.
+  write: "BEGIN ISOLATION LEVEL READ COMMITTED READ WRITE",
+};
 
-// For tools that write: everything fn does is saved together when it returns,
-// and nothing is saved if it throws.
+// Runs fn in one transaction: everything it does is saved together when it
+// returns, and nothing is saved if it throws.
 //
-// READ COMMITTED on purpose: each statement sees what was saved before it
-// began. create_order waits for its lock and must then see the order the
-// previous caller just saved, to pick the next number.
-export async function withWriteTransaction<T>(fn: (client: Client) => Promise<T>): Promise<T> {
-  return inTransaction("BEGIN ISOLATION LEVEL READ COMMITTED READ WRITE", fn);
-}
-
-async function inTransaction<T>(begin: string, fn: (client: Client) => Promise<T>): Promise<T> {
+// Tools don't call this. They call forTenant (src/tenant.ts), which also sets
+// the company. Without a company, the business tables look empty.
+export async function inTransaction<T>(mode: keyof typeof BEGIN, fn: (client: Client) => Promise<T>): Promise<T> {
   return withDatabase(async (client) => {
-    await client.query(begin);
+    await client.query(BEGIN[mode]);
     try {
       // For this transaction only (true), so the shared connection is not changed.
       await client.query("SELECT set_config('statement_timeout', $1, true)", [String(STATEMENT_TIMEOUT_MS)]);
@@ -98,7 +98,7 @@ async function inTransaction<T>(begin: string, fn: (client: Client) => Promise<T
       });
       return result;
     } catch (error) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => console.error("Rollback failed", rollbackError));
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => logFailure("Rollback failed", rollbackError));
       throw error;
     }
   });

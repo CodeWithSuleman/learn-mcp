@@ -1,7 +1,7 @@
 import type { Client } from "pg";
 
-// The query side of create_order. Run it inside withWriteTransaction
-// (src/db.ts): the order and its lines are then saved together or not at all.
+// The query side of create_order. Run it inside forTenant with
+// { write: true } (src/tenant.ts): the order and its lines are then saved together or not at all.
 // $1 is always the caller's company, from the verified token.
 
 export interface NewOrder {

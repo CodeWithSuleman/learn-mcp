@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { withDatabase, withReadOnlyTransaction } from "../src/db";
+import { inTransaction, withDatabase } from "../src/db";
 import { asOwner } from "./owner";
 import { applyMigrations, checksum, type Migration } from "../scripts/migrations.ts";
 
@@ -24,9 +24,9 @@ describe("the pg connection (src/db.ts)", () => {
     expect(one).toBe(1);
   });
 
-  it("withReadOnlyTransaction refuses any write, so a read-only tool can never change data", async () => {
+  it("a read transaction refuses any write, so a read-only tool can never change data", async () => {
     await expect(
-      withReadOnlyTransaction((client) => client.query("CREATE TABLE should_never_exist (id integer)")),
+      inTransaction("read", (client) => client.query("CREATE TABLE should_never_exist (id integer)")),
     ).rejects.toThrow(/read-only transaction/);
     const exists = await withDatabase(async (client) => (await client.query("SELECT to_regclass('should_never_exist') AS t")).rows[0]?.t);
     expect(exists).toBeNull();
@@ -77,6 +77,10 @@ describe("the migration runner (scripts/migrations.ts)", () => {
   it("skips files that already ran", async () => {
     const result = await asOwner((client) => applyMigrations(client, [first, second], TABLE));
     expect(result).toEqual({ applied: [], skipped: ["0001_customers.sql", "0002_orders.sql"] });
+  });
+
+  it("gives a file the same checksum with Windows line endings", async () => {
+    expect(await checksum(first.sql.replaceAll("\n", "\r\n"))).toBe(await checksum(first.sql));
   });
 
   it("refuses to run when a file that already ran was edited", async () => {

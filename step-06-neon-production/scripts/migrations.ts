@@ -9,6 +9,11 @@
 // - a file that ran and was edited afterwards stops the run (write a new
 //   migration instead: the database never sees the edit otherwise),
 // - a file that fails is rolled back completely, and nothing after it runs.
+//
+// The business tables have forced row-level security since 0006. A migration
+// that touches their rows must set the company itself, the way the Worker does:
+//   SELECT set_config('app.tenant_id', '<company id>', true);
+// It ends with that file's transaction, so it never reaches the next file.
 
 // Anything that can run SQL: a pg Client, or a test double for one.
 export interface SqlRunner {
@@ -33,7 +38,9 @@ export const MIGRATION_NAME = /^\d{4}_[a-z0-9_]+\.sql$/;
 const LOCK_ID = 5_050_505;
 
 export async function checksum(sql: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(sql));
+  // Git on Windows may rewrite a file's line endings when it checks it out.
+  // That is not an edit, so it must not change the checksum.
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(sql.replaceAll("\r\n", "\n")));
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
